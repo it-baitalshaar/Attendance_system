@@ -14,7 +14,7 @@ App runs at `http://localhost:3000`.
 
 ### Try the supervisor phone layout on a real phone
 
-The home page (`/`) is what supervisors use to mark daily attendance. The **Phone** layout is the default; **Classic** switches back to the previous cards (the choice is remembered in this browser).
+The home page (`/`) is what supervisors use to mark daily attendance. The **Phone** layout is the default; **Classic** switches back to the previous cards (the choice is remembered in this browser). On a phone, Phone opens in **Swipe** — one employee at a time, and a finished status slides to the next person. **List** is the full set of cards. That choice is remembered too (`homeAttendancePhoneMode`).
 
 On the same Wi-Fi as the computer running the app:
 

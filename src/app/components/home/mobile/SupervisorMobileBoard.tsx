@@ -7,10 +7,14 @@ import type { DepartmentTheme } from '@/app/constants/themes';
 import { parseNotes } from '@/app/lib/attendanceNotesFormat';
 import type { HomeEmployee } from '@/app/types/home';
 import { SupervisorMobileCard } from './SupervisorMobileCard';
+import { SupervisorSwipeDeck } from './SupervisorSwipeDeck';
 import type { ProjectNameOverride } from './ProjectHoursEditor';
 import { markAttendanceOnlyPresent, markHoursEmployeePresent } from './supervisorAttendanceActions';
 
 type ListFilter = 'all' | 'unmarked' | 'exceptions';
+type PhoneMode = 'list' | 'swipe';
+
+const PHONE_MODE_KEY = 'homeAttendancePhoneMode';
 
 interface SupervisorMobileBoardProps {
   employeeList: HomeEmployee[];
@@ -41,7 +45,22 @@ export function SupervisorMobileBoard({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<ListFilter>('all');
   const [reviewed, setReviewed] = useState<Set<string>>(() => new Set());
+  const [mode, setMode] = useState<PhoneMode>('swipe');
   const isSaqiya = theme.id === 'saqiya';
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem(PHONE_MODE_KEY);
+    if (saved === 'list' || saved === 'swipe') {
+      setMode(saved);
+      return;
+    }
+    if (window.matchMedia('(min-width: 768px)').matches) setMode('list');
+  }, []);
+
+  const chooseMode = (next: PhoneMode) => {
+    setMode(next);
+    window.localStorage.setItem(PHONE_MODE_KEY, next);
+  };
 
   useEffect(() => {
     setQuery('');
@@ -69,12 +88,10 @@ export function SupervisorMobileBoard({
     return Boolean(type && type !== 'Present');
   };
 
-  const visible = useMemo(() => {
+  const searched = useMemo(() => {
     const q = query.trim().toLowerCase();
+    if (!q) return employeeList;
     return employeeList.filter((emp) => {
-      if (filter === 'unmarked' && reviewed.has(emp.employee_id)) return false;
-      if (filter === 'exceptions' && !isException(emp)) return false;
-      if (!q) return true;
       const reduxEmp = employees.find((row) => row.employee_id === emp.employee_id);
       const entry = attendanceEntries[emp.employee_id];
       const projectNames = (reduxEmp?.projects?.projectId ?? [])
@@ -87,9 +104,17 @@ export function SupervisorMobileBoard({
         .toLowerCase();
       return hay.includes(q);
     });
+  }, [employeeList, query, employees, attendanceEntries]);
+
+  const visible = useMemo(() => {
+    return searched.filter((emp) => {
+      if (filter === 'unmarked' && reviewed.has(emp.employee_id)) return false;
+      if (filter === 'exceptions' && !isException(emp)) return false;
+      return true;
+    });
     // isException closes over redux snapshots already listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [employeeList, query, filter, reviewed, employees, attendanceEntries, showEntryMode]);
+  }, [searched, filter, reviewed, employees, attendanceEntries, showEntryMode]);
 
   const marked = employeeList.filter((emp) => reviewed.has(emp.employee_id)).length;
   const total = employeeList.length;
@@ -136,6 +161,33 @@ export function SupervisorMobileBoard({
             Mark all present
           </button>
         </div>
+        <div className="mt-2 flex items-center gap-2">
+          <div className="flex min-h-11 flex-1 overflow-hidden rounded-2xl bg-white p-1 shadow-sm">
+            {(
+              [
+                ['swipe', 'Swipe'],
+                ['list', 'List'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={mode === id}
+                onClick={() => chooseMode(id)}
+                className={`min-h-10 flex-1 rounded-xl text-sm font-semibold touch-manipulation ${
+                  mode === id
+                    ? isSaqiya
+                      ? 'bg-theme-primary text-theme-white'
+                      : 'bg-[#710D15] text-white'
+                    : 'text-theme-accent'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {mode === 'list' && (
         <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
           {(
             [
@@ -161,12 +213,35 @@ export function SupervisorMobileBoard({
             </button>
           ))}
         </div>
-        <p className="mt-1 text-xs text-theme-accent/70">
-          Present is the starting point. Mark all present, then change anyone who is off, sick, or on a half day. A weekend or holiday is suggested only when that person has no status yet.
-        </p>
+        )}
+        {mode === 'list' && (
+          <p className="mt-1 text-xs text-theme-accent/70">
+            Present is the starting point. Mark all present, then change anyone who is off, sick, or on a half day. A weekend or holiday is suggested only when that person has no status yet.
+          </p>
+        )}
       </div>
 
-      {visible.length === 0 ? (
+      {mode === 'swipe' ? (
+        <SupervisorSwipeDeck
+          key={`${department}|${selectedDate}|${query}`}
+          employees={searched}
+          reviewed={reviewed}
+          department={department}
+          showEntryMode={showEntryMode}
+          disabled={cardsLocked}
+          theme={theme}
+          projectsOverride={projectsOverride}
+          onReviewed={(id) =>
+            setReviewed((prev) => {
+              if (prev.has(id)) return prev;
+              const next = new Set(prev);
+              next.add(id);
+              return next;
+            })
+          }
+          onShowList={() => chooseMode('list')}
+        />
+      ) : visible.length === 0 ? (
         <p className="py-10 text-center text-sm text-theme-accent/70">No employees match this search.</p>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">

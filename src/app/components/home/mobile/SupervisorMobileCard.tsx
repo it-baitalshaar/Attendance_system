@@ -41,6 +41,13 @@ interface SupervisorMobileCardProps {
   theme: DepartmentTheme;
   projectsOverride?: ProjectNameOverride | null;
   onReviewed: (employeeId: string) => void;
+  /**
+   * Swipe deck. A finished status (Present, Vacation, an absence reason, or a
+   * type) calls `onCommit` so the deck can move on. Absent alone does not —
+   * the reason still has to be chosen. Hours and notes never commit.
+   */
+  deck?: boolean;
+  onCommit?: () => void;
 }
 
 function pillClass(label: string) {
@@ -62,6 +69,8 @@ export function SupervisorMobileCard({
   theme,
   projectsOverride,
   onReviewed,
+  deck,
+  onCommit,
 }: SupervisorMobileCardProps) {
   const dispatch = useDispatch<AppDispatch>();
   const calendar = useOptionalOvertimeCalendarContext();
@@ -98,6 +107,9 @@ export function SupervisorMobileCard({
     : '';
 
   const touch = () => onReviewed(employee.employee_id);
+  const commit = () => {
+    if (deck) onCommit?.();
+  };
 
   const appliedSuggestion = useRef<string | null>(null);
   useEffect(() => {
@@ -233,6 +245,7 @@ export function SupervisorMobileCard({
         current ? 'Present' : type
       );
     }
+    if (!current) commit();
   };
 
   const shell = isSaqiya
@@ -245,7 +258,7 @@ export function SupervisorMobileCard({
         disabled ? 'pointer-events-none opacity-70' : ''
       }`}
     >
-      <header className="flex items-start gap-3">
+      <header className="order-1 flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <h3
             className={`truncate text-lg font-semibold leading-tight ${
@@ -275,7 +288,7 @@ export function SupervisorMobileCard({
         </div>
       </header>
 
-      <div className="grid grid-cols-2 gap-2">
+      <div className="order-2 grid grid-cols-2 gap-2">
         <button
           type="button"
           aria-pressed={statusAttendance === 'present'}
@@ -283,6 +296,7 @@ export function SupervisorMobileCard({
             touch();
             if (showEntryMode) markHoursEmployeePresent(dispatch, employee.employee_id);
             else markAttendanceOnlyPresent(dispatch, employee.employee_id, entry?.notes ?? null);
+            commit();
           }}
           className={`col-span-2 min-h-14 rounded-2xl text-base font-semibold text-white shadow-sm transition active:scale-[0.99] touch-manipulation ${
             statusAttendance === 'present' ? 'bg-green-600 ring-2 ring-green-800 ring-offset-2' : 'bg-green-600/70'
@@ -311,6 +325,7 @@ export function SupervisorMobileCard({
             touch();
             if (showEntryMode) markHoursEmployeeVacation(dispatch, employee.employee_id);
             else markAttendanceOnlyVacation(dispatch, employee.employee_id, entry?.notes ?? null);
+            commit();
           }}
           className={`min-h-12 rounded-2xl text-sm font-semibold text-white touch-manipulation ${
             statusAttendance === 'vacation' ? 'bg-yellow-500 ring-2 ring-yellow-700 ring-offset-2' : 'bg-yellow-500/70'
@@ -321,7 +336,7 @@ export function SupervisorMobileCard({
       </div>
 
       {statusAttendance === 'absent' && (
-        <div className="flex flex-wrap gap-2">
+        <div className="order-3 flex flex-wrap gap-2">
           {ABSENCE_REASONS.map((reason) => {
             const selected = attendanceType === reason;
             return (
@@ -333,6 +348,7 @@ export function SupervisorMobileCard({
                   touch();
                   if (showEntryMode) setHoursAbsenceReason(dispatch, employee.employee_id, reason);
                   else setAttendanceOnlyAbsenceReason(dispatch, employee.employee_id, entry?.notes ?? null, reason);
+                  commit();
                 }}
                 className={`min-h-11 rounded-full px-3.5 text-sm font-medium touch-manipulation ${
                   selected ? 'bg-red-600 text-white' : 'border border-red-200 bg-red-50 text-red-800'
@@ -350,7 +366,7 @@ export function SupervisorMobileCard({
       )}
 
       {showTypes && (
-        <div>
+        <div className="order-3">
           <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-theme-accent/70">
             Attendance type
           </p>
@@ -396,16 +412,18 @@ export function SupervisorMobileCard({
       )}
 
       {showProjects && (
+        <div className={deck ? 'order-5' : 'order-4'}>
         <ProjectHoursEditor
           employeeId={employee.employee_id}
           department={department}
           disabled={disabled}
           projectsOverride={projectsOverride}
         />
+        </div>
       )}
 
       {!showEntryMode && statusAttendance === 'present' && (
-        <label className="block">
+        <label className={`block ${deck ? 'order-5' : 'order-4'}`}>
           <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-theme-accent/70">
             Projects
           </span>
@@ -428,13 +446,15 @@ export function SupervisorMobileCard({
         </label>
       )}
 
-      <NoteChips
-        chips={chips}
-        value={userNote}
-        disabled={disabled}
-        placeholder={showEntryMode ? 'Your note here please' : 'Optional note'}
-        onChange={onNote}
-      />
+      <div className={deck ? 'order-4' : 'order-5'}>
+        <NoteChips
+          chips={chips}
+          value={userNote}
+          disabled={disabled}
+          placeholder={showEntryMode ? 'Your note here please' : 'Optional note'}
+          onChange={onNote}
+        />
+      </div>
     </article>
   );
 }
