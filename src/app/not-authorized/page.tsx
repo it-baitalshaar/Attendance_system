@@ -7,7 +7,7 @@ export default function NotAuthorized() {
             You do not have permission to view this page.
           </p>
           <a
-            href="/app/login"
+            href="/login"
             className="mt-6 inline-block rounded bg-blue-500 px-4 py-2 text-white hover:bg-blue-600"
           >
             Go to Login

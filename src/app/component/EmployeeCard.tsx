@@ -86,6 +86,9 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
     state.project.leftHours
   );
   const department = useSelector((state: RootState) => state.project.department);
+  const employees_statis = useSelector((state: RootState) => state.project.employees);
+  const employeesStatisRef = React.useRef(employees_statis);
+  employeesStatisRef.current = employees_statis;
   const calendar = useOptionalOvertimeCalendarContext();
 
   // Weekend is only selectable on the department's configured weekend days.
@@ -97,14 +100,21 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
     isWeekendForDepartment(calendar!.selectedDate, calendar!.config.weekendDays);
 
   useEffect(() => {
-    if (department === 'Construction') {
-      handleStandarChange('standard');
-    } else {
+    if (department !== 'Construction') {
       setIsStandar(false);
+      return;
     }
-    // Run on mount and when department changes; handleStandarChange omitted to avoid stale closure / extra runs.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [department]);
+    // Standard is the Construction UI default. Do not write Present over a mark
+    // that is already in Redux — mounting this card (for example after switching
+    // from the phone layout) must not change Absent, Vacation, or a subtype.
+    setIsStandar(true);
+    setIsCustomize(false);
+    const stored = employeesStatisRef.current.find((row) => row.employee_id === employee.employee_id);
+    const statusRow = stored?.employee_status?.[0];
+    if (statusRow?.status_attendance || statusRow?.status_employee) return;
+    dispatch(setAttendanceStatus({ status: 'present', employee_id: employee.employee_id }));
+    dispatch(setEmployeesStatus({ status: 'Present', employee_id: employee.employee_id }));
+  }, [department, employee.employee_id, dispatch]);
 
   // Sync from server/parent: when initialStatus/initialNotes are provided, keep card state and Redux in sync.
   // When absent, do NOT overwrite status_employee here so the "Reason for Absence" dropdown value is preserved.
@@ -117,7 +127,15 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
     setAttendance(initialStatus === 'present' ? 'Present' : undefined);
     setNotes(initialNotes ?? '');
     dispatch(setAttendanceStatus({ status: initialStatus, employee_id: employee.employee_id }));
-    if (initialStatus === 'present') dispatch(setEmployeesStatus({ status: 'Present', employee_id: employee.employee_id }));
+    if (initialStatus === 'present') {
+      const storedType = employeesStatisRef.current.find((row) => row.employee_id === employee.employee_id)
+        ?.employee_status?.[0]?.status_employee;
+      // A subtype (Half Day, Weekend, Holiday-Work, …) is already the mark.
+      // Forcing Present here is what wiped it when the classic card mounted.
+      if (!storedType || storedType === 'Present') {
+        dispatch(setEmployeesStatus({ status: 'Present', employee_id: employee.employee_id }));
+      }
+    }
     else if (initialStatus === 'vacation') dispatch(setEmployeesStatus({ status: 'vacation', employee_id: employee.employee_id }));
     else if (initialStatus === 'absent') { /* leave status_employee unchanged so Reason for Absence dropdown is not overwritten */ }
     if (initialNotes != null && initialNotes !== '') {
@@ -436,7 +454,6 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
   };
 
   const [arr_projects, setArryProjects] = useState<Project[]>([]);
-  const employees_statis = useSelector((state: RootState) => state.project.employees);
 
   const addProject = () => {
     setArryProjects((prev) => {

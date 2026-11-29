@@ -70,7 +70,7 @@ export async function middleware(req: NextRequest) {
 
     if (profileError || !profile) {
       console.error('Error fetching user profile:', profileError);
-      const notAuthorizedUrl = new URL('/app/not-authorized', req.url);
+      const notAuthorizedUrl = new URL('/not-authorized', req.url);
       return NextResponse.redirect(notAuthorizedUrl);
     }
 
@@ -79,7 +79,7 @@ export async function middleware(req: NextRequest) {
     console.log("this sit eh userrole ", userRole, req.nextUrl.pathname)
     // Restrict access to `/admin` for non-admin users
     if (req.nextUrl.pathname.startsWith('/admin') && userRole !== 'admin') {
-      const notAuthorizedUrl = new URL('/app/not-authorized', req.url);
+      const notAuthorizedUrl = new URL('/not-authorized', req.url);
       return NextResponse.redirect(notAuthorizedUrl);
     }
   }

@@ -13,6 +13,13 @@
   --font-heading-ar: "Inter", system-ui, sans-serif;
 }
 
+/* Phone attendance cards for Bait Alshaar (Construction / Maintenance) use the
+   existing burgundy card colour. Scoped here so the shared theme-primary token
+   (royal blue) stays unchanged for Al Saqiya and the rest of the app. */
+.supervisor-phone-default {
+  --theme-primary: #710D15;
+}
+
 /* Al Saqiya theme: Modern Heritage (Royal Blue, geometric motif, Serif/Naskh) */
 .theme-saqiya {
   --theme-primary: #0E4C82;

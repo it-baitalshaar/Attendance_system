@@ -10,7 +10,8 @@
 
 | Task | Start here |
 |------|------------|
-| Field worker attendance submit | `src/app/page.tsx` → `useHomeSubmit` → `Track_Attendance` + `Attendance` |
+| Field worker attendance submit | `src/app/page.tsx` → `useHomeSubmit` → `Track_Attendance` + `Attendance`. **Phone** layout (default) is `components/home/mobile/`; **Classic** is the previous cards (`localStorage` `homeAttendanceLayout`). Inside Phone, **Swipe** (one card, default on screens under 768px) or **List** (`localStorage` `homeAttendancePhoneMode`). Swipe: working days use **Confirm & Next**; Absent / Vacation / Sick Leave advance after the reason and note |
+| Supervisor quick notes (phone layout) | `src/app/constants/supervisorNotes/` — editable chip lists per department (Construction, Maintenance, Saqiya). Saved in the same `Attendance.notes` field as the classic cards |
 | Attendance completeness rules (submit guard + report warnings) | `src/app/lib/attendanceSubmissionValidation.ts` — single source of truth for 8h / 4.5h / 3.5h / OT checks |
 | Weekend / holiday OT defaults | `OvertimeCalendarContext` + `overtimeCalendar.ts` + `HomeCalendarDayBanner` + Admin → Departments tab |
 | Admin dashboard tab | `src/app/admin/page.tsx` → tab via `?tab=` |
@@ -33,6 +34,8 @@
 
 ```bash
 pnpm dev          # http://localhost:3000
+pnpm dev:lan      # next dev -H 0.0.0.0 — open http://<PC-LAN-IP>:3000 from a phone on the same Wi-Fi
+pnpm test:attendance-payload  # classic and phone submit the same roster and body
 pnpm build && pnpm start
 ```
 
@@ -66,7 +69,7 @@ pnpm build && pnpm start
 
 **Middleware rules:**
 - Unauthenticated → `/login`
-- Non-admin on `/admin` → `/not-authorized` (note: redirect path uses `/app/not-authorized` — page is at `/not-authorized`)
+- Non-admin on `/admin` → `/not-authorized` (middleware and `useAdminAuth`). The denied page links back to `/login`
 - Logged-in user with today's `Track_Attendance` row → `/already-attended` (skipped for `/admin`)
 - API routes skip middleware session checks
 
@@ -76,7 +79,7 @@ pnpm build && pnpm start
 
 | Path | File | Purpose |
 |------|------|---------|
-| `/` | `src/app/page.tsx` | Construction/Maintenance/Saqiya daily attendance entry |
+| `/` | `src/app/page.tsx` | Construction/Maintenance/Saqiya daily attendance entry. Phone layout (default) or Classic via the toggle under the date. Phone is Swipe (one employee, Confirm & Next) or List |
 | `/login` | `src/app/login/page.tsx` | Supabase email/password login |
 | `/set-password` | `src/app/set-password/page.tsx` | First-time password set |
 | `/already-attended` | `src/app/already-attended/page.tsx` | Block duplicate daily submit |
@@ -230,9 +233,14 @@ src/
     ├── login/ set-password/ already-attended/ not-authorized/
     ├── hooks/                    # useHomeAuth, useHomePageState, useHomeSubmit, useDepartmentTheme
     ├── components/home/          # Home page sub-components
+    │   ├── HomeLayoutToggle.tsx  # Phone vs Classic supervisor layout
+    │   └── mobile/               # Phone attendance cards + swipe deck (Confirm & Next; same Redux writes as the classic cards)
+    ├── lib/attendanceSubmitPayload.ts  # Shared submit body for classic and phone (roster is never filtered)
+    ├── lib/swipeCardChecklist.ts       # Swipe-only required touches (not saved; working day vs leave)
     ├── components/theme/         # Al Saqiya branding, GeometricDivider
     ├── component/                # Legacy shared UI (EmployeeCard, OvertimeHoursFields, etc.)
     ├── constants/                # departments, themes, overtime, workerCardReportAr
+    ├── constants/supervisorNotes/  # Editable per-department note chips (phone layout)
     ├── services/homeService.ts   # Fetch employees for home
     ├── lib/loadAttendanceForDateAndDepartment.ts
     ├── utils/SubmitAttendance.ts
@@ -427,6 +435,10 @@ Spec: `docs/BIOTIME_TO_SUPABASE_OFFICE_SYNC_SPEC.md`
 
 | Date (approx) | Commit theme | Area |
 |---------------|--------------|------|
+| 2026-11-29 | **Swipe Confirm & Next**: a status tap no longer advances the card. Working days (Present, Weekend, Holiday-Work, half day) need an explicit project and hours where classic asks for them, overtime or “No overtime” (and the type when those chips show), a note or “No note”, then **Confirm & Next**. Absent, Vacation, and Sick Leave open the reason and note step and slide to the next unconfirmed person once that step is done — classic leave days do not require hours or overtime (`evaluateEntry` / `isLeaveKind`). Confirmed is UI-only. Mark all present is List-only. Submit warns on anyone not confirmed. Checklist lives in `swipeCardChecklist.ts` | `SupervisorMobileCard.tsx`, `SupervisorSwipeDeck.tsx`, `SupervisorMobileBoard.tsx`, `swipeCardChecklist.ts`, `NoteChips.tsx`, `ProjectHoursEditor.tsx`, `OvertimeHoursFields.tsx`, index §0 §4 §8 §16 |
+| 2026-11-29 | **Phone/classic submit parity for the live test**: Construction `EmployeeCard` no longer forces Present when it mounts over an existing mark (Phone → Classic keeps Absent, Vacation, and subtypes). Phone Submit warns, through the existing issues dialog, when any card was not marked; Classic is unchanged. Both views build the post body in `attendanceSubmitPayload.ts` (`pnpm test:attendance-payload`). Non-admin `/admin` now lands on `/not-authorized` (the old `/app/not-authorized` path 404ed). No schema or payroll change | `EmployeeCard.tsx`, `useHomeSubmit.ts`, `attendanceSubmitPayload.ts`, `SupervisorMobileBoard.tsx`, `middleware.ts`, `useAdminAuth.ts`, `scripts/attendanceSubmitPayload.test.ts`, index §3 §8 §16 |
+| 2026-11-29 | **Swipe deck on the phone attendance layout**: inside Phone, **Swipe** shows one employee full width. Present, Vacation, an absence reason, or an attendance type slides to the next unmarked person; a horizontal drag or the arrows move without marking. **List** is the card grid. Swipe is the default below 768px when nothing is saved; the choice is `localStorage` `homeAttendancePhoneMode`. Same Redux writes, no schema or payroll change | `SupervisorSwipeDeck.tsx`, `SupervisorMobileBoard.tsx`, `SupervisorMobileCard.tsx` (`deck`), index §0 §4 §8 §16 |
+| 2026-11-29 | **Phone layout for supervisor attendance**: home (`/`) defaults to a mobile-first card list (one employee per card, big status buttons, project/hour steppers, per-department note chips, mark-all-present, sticky X-of-Y submit). Classic cards stay behind a Phone/Classic toggle (`homeAttendanceLayout`). Writes go through the existing Redux actions and `useHomeSubmit` — no payroll, validation, or schema change. Note chips live in `constants/supervisorNotes/` (Construction, Maintenance, Saqiya), seeded from the free-text notes field because live `Attendance` rows were not in the connected database. `pnpm dev:lan` binds the dev server on the LAN | `page.tsx`, `components/home/mobile/*`, `components/home/HomeLayoutToggle.tsx`, `constants/supervisorNotes/*`, `lib/attendanceNotesFormat.ts`, `lib/fetchAttendanceProjects.ts`, `OvertimeHoursFields` chips variant, `package.json` `dev:lan`, index §0 §1 §4 §8 §16 |
 | 2026-11-29 | **Weekend notes only on real weekend days**: the `Weekend` attendance type is free text in `Attendance.notes`, so a `status_attendance='Present'` row could still print "Weekend" in the report NOTES column. Now the department's `weekend_days` decides: `validateAttendanceSubmission` gained `date` + `weekendDays` options and a new `weekend_on_workday` error (wired in `useHomeSubmit` and both `/api/submitAttendance` flows, so a stale client cannot bypass it); the Weekend button is disabled on working days in `AttendanceEmployeeCard` / `EmployeeCard`, and `EmployeeCard` stops re-checking Weekend from stored notes; `buildAttendanceReport` accepts `departments` and only trusts a notes `Attendance type: Weekend` override on a real weekend day, otherwise `stripWeekendMarker` removes the marker line (free prose kept). Report/salary callers pass `departments`; omitting it keeps the legacy path. Backfill: the Weekend marker was cleared from **118** historical rows that sat on a non-weekend day (117 → `notes` NULL, 1 row of real prose preserved). `DEFAULT_WEEKEND_DAYS_BY_DEPARTMENT` gained `saqiya: [5]`. `status_attendance` was left untouched — **102** rows still carry a Weekend *status* on a non-weekend day (100 of them on the "other" weekly off: Construction Sun 39, Maintenance Sat 37, SAQIYA Sun 20; 5 on odd weekdays, 1 with OT) and are awaiting a decision | `attendanceSubmissionValidation.ts`, `attendanceReportService.ts`, `overtimeCalendar.ts`, `api/attendance-report/route.ts`, `api/submitAttendance/route.ts`, `useHomeSubmit.ts`, `AttendanceEmployeeCard.tsx`, `EmployeeCard.tsx`, `fetchAttendanceReportForApi.ts`, index §12 §16 |
 | 2026-11-29 | **Open-ended vacations + inactive tail**: `employee_vacations.to_date` is now nullable, so a period can be created with only a start date when the return date is unknown. The report runs an open period to the end of each report window and auto-closes it the day before the first submitted day back (ignoring the employee's own `V` submissions so ongoing leave does not end it early); a new **Set return date** action closes it manually. Manage Employee labels the end field `To (optional)` and shows `→ open-ended`. Separately, `Employee.status = 'inactive'` now ends the report's expected window at the employee's last recorded day, behind a per-department checkbox (`attendanceReportHideInactiveTail:<dept>`, default ON) that appears only when an inactive employee is loaded; hidden days render as one grey `Inactive — N later days not counted` line. Vacation takes precedence (days stay `V`); the inactive rule is the safety net. No pay change — synthesized V days and trimmed days carry 0 hours | `add_employee_vacation_open_ended.sql` (new), `attendanceReportVacation.ts` (new), `attendanceReportPreJoin.ts`, `attendanceReportService.ts`, `attendanceReport.ts` (types), `AttendanceReportSection`, `ManageEmployeePanel`, `EmployeesTab`, `useEmployeeManagement`, `employeeVacationService`, `admin.ts`, `/api/attendance-report`, `fetchAttendanceReportForApi`, `fetchSalaryReportForApi`, `fetchEmployeeVacations`, index §0 §5 §6.1 §8 §10 §11 §12 |
 | 2026-11-28 | **Sick leave can no longer carry overtime**: a leave day (SL / A / AWO / V) is a full-day absence. `bucketOvertimeHours` now returns 0 OT for leave statuses, so both the Attendance Report and the Salary/Project Cost report stop paying OT (×1.25) on top of SL hours. New shared rule `overtime_on_leave` in `attendanceSubmissionValidation.ts` blocks such a submit (client pre-check + `/api/submitAttendance` 409), `isLeaveAttendanceType` / `keepsProjectHours` keep the check aligned with what is actually saved, `/api/submitAttendance` forces `overtime_hours = 0` on leave days (SL keeps its project rows for paid-SL charging), and the home OT field is hidden for leave statuses in `OthersComponent` (Construction/Maintenance already hid it). Report edit: OT inputs are read-only on leave days, changing status to a leave code zeroes OT, and `/api/attendance-report-edit` forces OT 0. Existing bad rows are surfaced as `ignored_overtime` (red "OT 2h ignored", one-click **clear** in edit mode) + a report issue instead of being paid | `attendanceSubmissionValidation`, `payrollCalculation`, `attendanceReportService`, `types/attendanceReport`, `AttendanceReportSection`, `/api/submitAttendance`, `/api/attendance-report-edit`, `useHomeSubmit`, `OthersComponent`, `CostrDropdown`, `MaintenanceDropdown`, index §12 §16 |

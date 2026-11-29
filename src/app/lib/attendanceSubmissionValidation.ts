@@ -45,7 +45,9 @@ export type AttendanceIssueCode =
   | 'weekend_on_workday'
   | 'ot_without_hours'
   | 'overtime_on_leave'
-  | 'no_absence_reason';
+  | 'no_absence_reason'
+  /** Phone layout only: the supervisor has not tapped this card. Client warning, not a payroll rule. */
+  | 'not_reviewed';
 
 export type AttendanceIssueSeverity = 'error' | 'warning';
 
