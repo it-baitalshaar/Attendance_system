@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import debounce from 'lodash/debounce';
 import { useDispatch, useSelector } from 'react-redux';
 import { AppDispatch, RootState } from '@/redux/store';
@@ -10,6 +10,11 @@ import { parseNotes } from '@/app/lib/attendanceNotesFormat';
 import { useOptionalOvertimeCalendarContext } from '@/app/context/OvertimeCalendarContext';
 import { formatWeekendDaysSummary, isWeekendForDepartment } from '@/app/lib/overtimeCalendar';
 import type { HomeEmployee } from '@/app/types/home';
+import {
+  EMPTY_SWIPE_TOUCHES,
+  swipeChecklist,
+  type SwipeTouchState,
+} from '@/app/lib/swipeCardChecklist';
 import { NoteChips } from './NoteChips';
 import { ProjectHoursEditor, type ProjectNameOverride } from './ProjectHoursEditor';
 import {
@@ -42,16 +47,21 @@ interface SupervisorMobileCardProps {
   projectsOverride?: ProjectNameOverride | null;
   onReviewed: (employeeId: string) => void;
   /**
-   * Swipe deck. A finished status (Present, Vacation, an absence reason, or a
-   * type) calls `onCommit` so the deck can move on. Absent alone does not —
-   * the reason still has to be chosen. Hours and notes never commit.
+   * Swipe deck. Working days wait for Confirm & Next. Absent, Vacation, and
+   * Sick Leave move on after the reason and note, because hours and overtime
+   * do not apply.
    */
   deck?: boolean;
-  onCommit?: () => void;
+  touches?: SwipeTouchState;
+  confirmed?: boolean;
+  onTouch?: (patch: Partial<SwipeTouchState>) => void;
+  onConfirm?: () => void;
+  onEdit?: () => void;
 }
 
 function pillClass(label: string) {
   const key = label.toLowerCase();
+  if (key === 'not set') return 'bg-black/5 text-theme-accent/80';
   if (key.includes('vacation')) return 'bg-yellow-100 text-yellow-900';
   if (key.includes('sick') || key.includes('absent') || key === 'a') return 'bg-red-100 text-red-800';
   if (key.includes('weekend')) return 'bg-blue-100 text-blue-900';
@@ -70,7 +80,11 @@ export function SupervisorMobileCard({
   projectsOverride,
   onReviewed,
   deck,
-  onCommit,
+  touches = EMPTY_SWIPE_TOUCHES,
+  confirmed,
+  onTouch,
+  onConfirm,
+  onEdit,
 }: SupervisorMobileCardProps) {
   const dispatch = useDispatch<AppDispatch>();
   const calendar = useOptionalOvertimeCalendarContext();
@@ -106,9 +120,48 @@ export function SupervisorMobileCard({
     ? `Weekend is ${formatWeekendDaysSummary(weekendDays)} for this department`
     : '';
 
-  const touch = () => onReviewed(employee.employee_id);
-  const commit = () => {
-    if (deck) onCommit?.();
+  const [overtimeTypeShown, setOvertimeTypeShown] = useState(false);
+  const touchesRef = useRef(touches);
+  touchesRef.current = touches;
+  const advanceTimer = useRef<number | null>(null);
+
+  const checklistCtx = {
+    showEntryMode,
+    department,
+    statusAttendance,
+    attendanceType,
+    overtimeEnabled: reduxEmp?.overtime_enabled !== false,
+    overtimeTypeShown,
+  };
+  const checklist = swipeChecklist(checklistCtx, touches);
+  const followUp = Boolean(deck) && (statusAttendance === 'absent' || statusAttendance === 'vacation');
+  const statusChosen = !deck || touches.status;
+  const followUpRef = useRef<HTMLDivElement>(null);
+
+  const clearAdvanceTimer = () => {
+    if (advanceTimer.current != null) window.clearTimeout(advanceTimer.current);
+    advanceTimer.current = null;
+  };
+
+  useEffect(() => () => clearAdvanceTimer(), []);
+
+  const focusFollowUp = () => {
+    window.setTimeout(() => {
+      followUpRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
+  };
+
+  const record = (patch: Partial<SwipeTouchState>, advance: boolean) => {
+    if (!deck) {
+      onReviewed(employee.employee_id);
+      return;
+    }
+    onEdit?.();
+    onTouch?.(patch);
+    if (!advance) return;
+    const next = { ...EMPTY_SWIPE_TOUCHES, ...touchesRef.current, ...patch };
+    const result = swipeChecklist(checklistCtx, next);
+    if (result.autoAdvance && result.missing.length === 0) onConfirm?.();
   };
 
   const appliedSuggestion = useRef<string | null>(null);
@@ -185,8 +238,26 @@ export function SupervisorMobileCard({
   useEffect(() => () => persistNote.cancel(), [persistNote]);
 
   const onNote = (text: string) => {
-    touch();
     const isChip = text === '' || chips.some((chip) => chip === text);
+    if (deck) {
+      clearAdvanceTimer();
+      if (text === '') {
+        record({ note: false }, false);
+      } else if (chips.some((chip) => chip === text)) {
+        record({ note: true }, true);
+      } else if (text.trim()) {
+        record({ note: true }, false);
+        advanceTimer.current = window.setTimeout(() => {
+          const next = { ...EMPTY_SWIPE_TOUCHES, ...touchesRef.current, note: true };
+          const result = swipeChecklist(checklistCtx, next);
+          if (result.autoAdvance && result.missing.length === 0) onConfirm?.();
+        }, 700);
+      } else {
+        record({ note: false }, false);
+      }
+    } else {
+      onReviewed(employee.employee_id);
+    }
     if (isChip) {
       persistNote.cancel();
       if (showEntryMode) {
@@ -206,7 +277,9 @@ export function SupervisorMobileCard({
   };
 
   const subtypeLabel =
-    statusAttendance === 'absent'
+    deck && !touches.status
+      ? 'Not set'
+      : statusAttendance === 'absent'
       ? ABSENCE_REASONS.includes(attendanceType as AbsenceReason)
         ? attendanceType
         : 'Absent'
@@ -227,13 +300,17 @@ export function SupervisorMobileCard({
     .filter(Boolean)
     .join(' · ');
 
-  const showProjects = showEntryMode && (statusAttendance === 'present' || statusEmployee === 'Sick Leave');
-  const showTypes = statusAttendance === 'present';
+  const deckReady = !deck || touches.status;
+  const showProjects =
+    showEntryMode &&
+    deckReady &&
+    (statusAttendance === 'present' || (statusEmployee === 'Sick Leave' && !deck));
+  const showTypes = statusAttendance === 'present' && deckReady;
 
   const selectSubtype = (type: PresentSubtype) => {
     if (disabled) return;
     if (type === 'Weekend' && !weekendAllowed) return;
-    touch();
+    record({ status: true }, false);
     const current = attendanceType === type;
     if (showEntryMode) {
       setHoursAttendanceType(dispatch, employee.employee_id, current ? 'Present' : type);
@@ -245,7 +322,6 @@ export function SupervisorMobileCard({
         current ? 'Present' : type
       );
     }
-    if (!current) commit();
   };
 
   const shell = isSaqiya
@@ -282,8 +358,10 @@ export function SupervisorMobileCard({
           <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${pillClass(subtypeLabel)}`}>
             {subtypeLabel}
           </span>
-          {reviewed && (
-            <span className="text-[11px] font-medium uppercase tracking-wide text-green-700">Marked</span>
+          {(deck ? confirmed : reviewed) && (
+            <span className="text-[11px] font-medium uppercase tracking-wide text-green-700">
+              {deck ? 'Confirmed' : 'Marked'}
+            </span>
           )}
         </div>
       </header>
@@ -291,52 +369,74 @@ export function SupervisorMobileCard({
       <div className="order-2 grid grid-cols-2 gap-2">
         <button
           type="button"
-          aria-pressed={statusAttendance === 'present'}
+          aria-pressed={statusChosen && statusAttendance === 'present'}
           onClick={() => {
-            touch();
+            record({ status: true }, false);
             if (showEntryMode) markHoursEmployeePresent(dispatch, employee.employee_id);
             else markAttendanceOnlyPresent(dispatch, employee.employee_id, entry?.notes ?? null);
-            commit();
           }}
           className={`col-span-2 min-h-14 rounded-2xl text-base font-semibold text-white shadow-sm transition active:scale-[0.99] touch-manipulation ${
-            statusAttendance === 'present' ? 'bg-green-600 ring-2 ring-green-800 ring-offset-2' : 'bg-green-600/70'
+            statusChosen && statusAttendance === 'present' ? 'bg-green-600 ring-2 ring-green-800 ring-offset-2' : 'bg-green-600/70'
           }`}
         >
           Present
         </button>
         <button
           type="button"
-          aria-pressed={statusAttendance === 'absent'}
+          aria-pressed={statusChosen && statusAttendance === 'absent'}
           onClick={() => {
-            touch();
+            record({ status: true }, false);
             if (showEntryMode) markHoursEmployeeAbsent(dispatch, employee.employee_id);
             else markAttendanceOnlyAbsent(dispatch, employee.employee_id, entry?.notes ?? null);
+            if (deck) focusFollowUp();
           }}
           className={`min-h-12 rounded-2xl text-sm font-semibold text-white touch-manipulation ${
-            statusAttendance === 'absent' ? 'bg-red-600 ring-2 ring-red-800 ring-offset-2' : 'bg-red-600/70'
+            statusChosen && statusAttendance === 'absent' ? 'bg-red-600 ring-2 ring-red-800 ring-offset-2' : 'bg-red-600/70'
           }`}
         >
           Absent
         </button>
         <button
           type="button"
-          aria-pressed={statusAttendance === 'vacation'}
+          aria-pressed={statusChosen && statusAttendance === 'vacation'}
           onClick={() => {
-            touch();
+            record({ status: true }, false);
             if (showEntryMode) markHoursEmployeeVacation(dispatch, employee.employee_id);
             else markAttendanceOnlyVacation(dispatch, employee.employee_id, entry?.notes ?? null);
-            commit();
+            if (deck) focusFollowUp();
           }}
           className={`min-h-12 rounded-2xl text-sm font-semibold text-white touch-manipulation ${
-            statusAttendance === 'vacation' ? 'bg-yellow-500 ring-2 ring-yellow-700 ring-offset-2' : 'bg-yellow-500/70'
+            statusChosen && statusAttendance === 'vacation' ? 'bg-yellow-500 ring-2 ring-yellow-700 ring-offset-2' : 'bg-yellow-500/70'
           }`}
         >
           Vacation
         </button>
       </div>
 
+      <div
+        ref={followUp ? followUpRef : undefined}
+        data-absence-followup={followUp ? statusAttendance : undefined}
+        className={
+          followUp
+            ? 'order-3 rounded-2xl border-2 border-theme-primary/50 bg-theme-subtle/50 p-3'
+            : 'contents'
+        }
+      >
+      {followUp && (
+        <div className="mb-2">
+          <p className="text-xs font-semibold uppercase tracking-wide text-theme-accent/70">
+            {statusAttendance === 'absent' ? 'Reason and note' : 'Note'}
+          </p>
+          <p className="mt-1 text-sm text-theme-accent/80">
+            {statusAttendance === 'absent'
+              ? 'Hours and overtime don’t apply. Pick a reason and a note — the next person comes up on its own.'
+              : 'Hours and overtime don’t apply. Pick a note, or No note — the next person comes up on its own.'}
+          </p>
+        </div>
+      )}
+
       {statusAttendance === 'absent' && (
-        <div className="order-3 flex flex-wrap gap-2">
+        <div className={`${followUp ? 'mb-3' : 'order-3'} flex flex-wrap gap-2`}>
           {ABSENCE_REASONS.map((reason) => {
             const selected = attendanceType === reason;
             return (
@@ -345,10 +445,9 @@ export function SupervisorMobileCard({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => {
-                  touch();
+                  record({ status: true, reason: true }, true);
                   if (showEntryMode) setHoursAbsenceReason(dispatch, employee.employee_id, reason);
                   else setAttendanceOnlyAbsenceReason(dispatch, employee.employee_id, entry?.notes ?? null, reason);
-                  commit();
                 }}
                 className={`min-h-11 rounded-full px-3.5 text-sm font-medium touch-manipulation ${
                   selected ? 'bg-red-600 text-white' : 'border border-red-200 bg-red-50 text-red-800'
@@ -412,17 +511,26 @@ export function SupervisorMobileCard({
       )}
 
       {showProjects && (
-        <div className={deck ? 'order-5' : 'order-4'}>
+        <div className="order-4">
         <ProjectHoursEditor
           employeeId={employee.employee_id}
           department={department}
           disabled={disabled}
           projectsOverride={projectsOverride}
+          trackExplicit={deck ? (field) => record({ [field]: true }, false) : undefined}
+          onProjectCleared={
+            deck
+              ? () => record({ project: false, hours: false, overtime: false, overtimeType: false }, false)
+              : undefined
+          }
+          onOvertimeTypeShown={
+            deck ? (shown) => setOvertimeTypeShown((prev) => (prev === shown ? prev : shown)) : undefined
+          }
         />
         </div>
       )}
 
-      {!showEntryMode && statusAttendance === 'present' && (
+      {!showEntryMode && statusAttendance === 'present' && deckReady && (
         <label className={`block ${deck ? 'order-5' : 'order-4'}`}>
           <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-theme-accent/70">
             Projects
@@ -433,7 +541,8 @@ export function SupervisorMobileCard({
             placeholder="e.g. Project A 4h; Project B 4h"
             value={parsed.projectsText}
             onChange={(e) => {
-              touch();
+              if (deck) onEdit?.();
+              else onReviewed(employee.employee_id);
               setAttendanceOnlyProjectsText(
                 dispatch,
                 employee.employee_id,
@@ -446,15 +555,58 @@ export function SupervisorMobileCard({
         </label>
       )}
 
-      <div className={deck ? 'order-4' : 'order-5'}>
+      {(deckReady || !deck) && (
+      <div className={followUp ? '' : 'order-5'}>
         <NoteChips
           chips={chips}
           value={userNote}
           disabled={disabled}
           placeholder={showEntryMode ? 'Your note here please' : 'Optional note'}
           onChange={onNote}
+          noneLabel={deck ? 'No note' : undefined}
+          noneSelected={Boolean(deck && touches.note && !userNote)}
+          onNone={() => {
+            clearAdvanceTimer();
+            record({ note: true }, true);
+            persistNote.cancel();
+            if (showEntryMode) {
+              saveHoursUserNote(dispatch, {
+                employeeId: employee.employee_id,
+                text: '',
+                isVacation: statusAttendance === 'vacation',
+                absenceReason: ABSENCE_REASONS.includes(statusEmployee as AbsenceReason) ? statusEmployee : '',
+                hasProjectRow,
+              });
+            } else {
+              setAttendanceOnlyUserNote(dispatch, employee.employee_id, entry?.notes ?? null, '');
+            }
+          }}
         />
       </div>
+      )}
+      </div>
+
+      {deck && !checklist.nonWorking && (
+        <div className="order-6" data-swipe-checklist>
+          <p
+            className={`text-sm ${checklist.missing.length === 0 ? 'text-green-800' : 'text-theme-accent'}`}
+            data-swipe-missing={checklist.missing.map((row) => row.label).join(' · ')}
+          >
+            {checklist.missing.length === 0
+              ? 'Ready to confirm'
+              : `Still needed: ${checklist.missing.map((row) => row.label).join(' · ')}`}
+          </p>
+          <button
+            type="button"
+            data-confirm-next
+            disabled={disabled || checklist.missing.length > 0}
+            onClick={() => onConfirm?.()}
+            className="mt-2 min-h-14 w-full rounded-2xl bg-theme-primary text-base font-semibold text-white shadow-sm touch-manipulation disabled:opacity-40"
+          >
+            Confirm & Next
+          </button>
+        </div>
+      )}
     </article>
   );
 }

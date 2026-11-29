@@ -14,7 +14,7 @@ import {
   fetchMaintenanceProjectNames,
   fetchOtherProjectNames,
 } from '@/app/lib/fetchAttendanceProjects';
-import { DEFAULT_OVERTIME_TYPE } from '@/app/constants/overtime';
+import { DEFAULT_OVERTIME_TYPE, normalizeOvertimeType } from '@/app/constants/overtime';
 import { HourStepper } from './HourStepper';
 import {
   applySingleProjectBaseHours,
@@ -38,6 +38,10 @@ interface ProjectHoursEditorProps {
   disabled?: boolean;
   /** Skip Supabase and show these names. Used by the screenshot preview only. */
   projectsOverride?: ProjectNameOverride | null;
+  /** Swipe deck. Marks a field the supervisor actually tapped. */
+  trackExplicit?: (field: 'project' | 'hours' | 'overtime' | 'overtimeType') => void;
+  onProjectCleared?: () => void;
+  onOvertimeTypeShown?: (shown: boolean) => void;
 }
 
 function projectLabel(projectName: string[] | undefined, index: number): string {
@@ -54,6 +58,9 @@ function ProjectRow({
   disabled,
   onlyRow,
   onKind,
+  trackExplicit,
+  onProjectCleared,
+  onOvertimeTypeShown,
 }: {
   employeeId: string;
   department: string;
@@ -63,6 +70,9 @@ function ProjectRow({
   disabled?: boolean;
   onlyRow: boolean;
   onKind: (kind: ProjectKind) => void;
+  trackExplicit?: (field: 'project' | 'hours' | 'overtime' | 'overtimeType') => void;
+  onProjectCleared?: () => void;
+  onOvertimeTypeShown?: (shown: boolean) => void;
 }) {
   const dispatch = useDispatch<AppDispatch>();
   const calendar = useOptionalOvertimeCalendarContext();
@@ -117,9 +127,7 @@ function ProjectRow({
         baseHours,
         overtimeType,
       });
-      return;
-    }
-    if (kind === 'maintenance') {
+    } else if (kind === 'maintenance') {
       selectMaintenanceProject(dispatch, {
         employeeId,
         projectIndex: index,
@@ -128,27 +136,37 @@ function ProjectRow({
         statusEmployee,
         overtimeType,
       });
-      return;
-    }
-    selectOtherProject(dispatch, {
-      employeeId,
-      projectIndex: index,
-      projectName: name,
-      overtimeType,
-    });
-    if (onlyRow) {
-      applySingleProjectBaseHours(dispatch, {
+    } else {
+      selectOtherProject(dispatch, {
         employeeId,
         projectIndex: index,
-        hours: baseHours,
+        projectName: name,
+        overtimeType,
       });
+      if (onlyRow) {
+        applySingleProjectBaseHours(dispatch, {
+          employeeId,
+          projectIndex: index,
+          hours: baseHours,
+        });
+      }
+    }
+    trackExplicit?.('project');
+    if (
+      department.trim().toLowerCase() === 'construction' ||
+      statusEmployee === 'Weekend' ||
+      statusEmployee === 'Holiday-Work' ||
+      (kind === 'customer' && onlyRow)
+    ) {
+      trackExplicit?.('hours');
     }
   };
 
+  const halfDay = statusEmployee === 'Half Day AM' || statusEmployee === 'Half Day PM';
   const showManualHours =
     statusAttendance === 'present' &&
-    statusEmployee === 'Present' &&
-    ((kind === 'maintenance' && department !== 'Construction') || kind === 'customer');
+    ((kind === 'maintenance' && department !== 'Construction') || kind === 'customer') &&
+    (statusEmployee === 'Present' || (halfDay && Boolean(trackExplicit)));
 
   const storedHours = typeof row?.hours === 'number' && row.hours > 0 ? row.hours : 0;
   const hourQuick = [4, 6, 8, baseHours].filter((n, i, arr) => n > 0 && n <= 12 && arr.indexOf(n) === i);
@@ -176,9 +194,10 @@ function ProjectRow({
         {selected && !disabled && (
           <button
             type="button"
-            onClick={() =>
-              dispatch(removeProjectFromEmployee({ employee_id: employeeId, project_index: index }))
-            }
+            onClick={() => {
+              dispatch(removeProjectFromEmployee({ employee_id: employeeId, project_index: index }));
+              onProjectCleared?.();
+            }}
             className="min-h-10 rounded-full px-3 text-sm font-medium text-red-700 touch-manipulation"
           >
             Remove
@@ -258,13 +277,14 @@ function ProjectRow({
         <button
           type="button"
           disabled={disabled}
-          onClick={() =>
+          onClick={() => {
             applySingleProjectBaseHours(dispatch, {
               employeeId,
               projectIndex: index,
               hours: baseHours,
-            })
-          }
+            });
+            trackExplicit?.('hours');
+          }}
           className="mt-2 min-h-11 rounded-full bg-theme-subtle px-3.5 text-sm font-medium text-theme-accent touch-manipulation"
         >
           Set {baseHours}h for this day
@@ -279,16 +299,38 @@ function ProjectRow({
             max={8}
             quick={hourQuick.filter((n) => n <= 8 && n >= 1)}
             disabled={disabled}
-            onChange={(hours) =>
+            onChange={(hours) => {
               commitRegularHours(dispatch, {
                 employeeId,
                 projectIndex: index,
                 hours,
                 leftHours,
-              })
-            }
+              });
+              trackExplicit?.('hours');
+            }}
           />
         </div>
+      )}
+      {trackExplicit && showOvertime && (
+        <button
+          type="button"
+          data-no-overtime
+          disabled={disabled}
+          onClick={() => {
+            dispatch(
+              overtime_hours({
+                overtime_Hours: 0,
+                employee_id: employeeId,
+                project_index: index,
+                overtime_type: normalizeOvertimeType(row?.overtime_type),
+              })
+            );
+            trackExplicit('overtime');
+          }}
+          className="mt-3 min-h-11 rounded-full border border-theme-accent/15 bg-white px-3.5 text-sm font-semibold text-theme-accent touch-manipulation"
+        >
+          No overtime
+        </button>
       )}
       <OvertimeHoursFields
         employee_id={employeeId}
@@ -298,6 +340,16 @@ function ProjectRow({
         hourChoices={overtimeChoices}
         hoursPlaceholder="Overtime hours"
         hoursSelectChildren={null}
+        onChipsChange={
+          trackExplicit
+            ? (kind) => trackExplicit(kind === 'hours' ? 'overtime' : 'overtimeType')
+            : undefined
+        }
+        onChipsControls={
+          onOvertimeTypeShown
+            ? (controls) => onOvertimeTypeShown(Boolean(showOvertime) && controls.showType)
+            : undefined
+        }
       />
     </div>
   );
@@ -308,6 +360,9 @@ export function ProjectHoursEditor({
   department,
   disabled,
   projectsOverride,
+  trackExplicit,
+  onProjectCleared,
+  onOvertimeTypeShown,
 }: ProjectHoursEditorProps) {
   const dispatch = useDispatch<AppDispatch>();
   const employee = useSelector((state: RootState) =>
@@ -379,6 +434,9 @@ export function ProjectHoursEditor({
           names={namesFor(kinds[index] ?? (department === 'Maintenance' ? 'maintenance' : 'construction'))}
           disabled={disabled}
           onlyRow={rowCount === 1}
+          trackExplicit={trackExplicit}
+          onProjectCleared={onProjectCleared}
+          onOvertimeTypeShown={onOvertimeTypeShown}
           onKind={(kind) =>
             setKinds((prev) => {
               const next = [...prev];

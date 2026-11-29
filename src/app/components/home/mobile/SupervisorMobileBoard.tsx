@@ -24,7 +24,10 @@ interface SupervisorMobileBoardProps {
   department: string;
   selectedDate: string;
   theme: DepartmentTheme;
-  onSubmit: (unreviewed: Array<{ employee_id: string; name: string }>) => void;
+  onSubmit: (
+    unreviewed: Array<{ employee_id: string; name: string }>,
+    reviewMessage?: string
+  ) => void;
   projectsOverride?: ProjectNameOverride | null;
 }
 
@@ -45,6 +48,7 @@ export function SupervisorMobileBoard({
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<ListFilter>('all');
   const [reviewed, setReviewed] = useState<Set<string>>(() => new Set());
+  const [confirmed, setConfirmed] = useState<Set<string>>(() => new Set());
   const [mode, setMode] = useState<PhoneMode>('swipe');
   const isSaqiya = theme.id === 'saqiya';
 
@@ -66,11 +70,14 @@ export function SupervisorMobileBoard({
     setQuery('');
     setFilter('all');
     setReviewed(new Set());
+    setConfirmed(new Set());
   }, [department, selectedDate]);
 
   useEffect(() => {
     if (!cardsLocked) return;
-    setReviewed(new Set(employeeList.map((emp) => emp.employee_id)));
+    const everyone = new Set(employeeList.map((emp) => emp.employee_id));
+    setReviewed(everyone);
+    setConfirmed(everyone);
   }, [cardsLocked, employeeList, department, selectedDate]);
 
   const isException = (emp: HomeEmployee) => {
@@ -117,7 +124,10 @@ export function SupervisorMobileBoard({
   }, [searched, filter, reviewed, employees, attendanceEntries, showEntryMode]);
 
   const marked = employeeList.filter((emp) => reviewed.has(emp.employee_id)).length;
+  const confirmedCount = employeeList.filter((emp) => confirmed.has(emp.employee_id)).length;
   const total = employeeList.length;
+  const progressCount = mode === 'swipe' ? confirmedCount : marked;
+  const progressWord = mode === 'swipe' ? 'confirmed' : 'marked';
 
   const markAllPresent = () => {
     employeeList.forEach((emp) => {
@@ -150,6 +160,7 @@ export function SupervisorMobileBoard({
             placeholder="Search name, ID, or project"
             className="min-h-12 w-full flex-1 rounded-2xl border border-theme-accent/15 bg-white px-4 text-base text-theme-accent shadow-sm"
           />
+          {mode === 'list' && (
           <button
             type="button"
             disabled={cardsLocked || total === 0}
@@ -160,6 +171,7 @@ export function SupervisorMobileBoard({
           >
             Mark all present
           </button>
+          )}
         </div>
         <div className="mt-2 flex items-center gap-2">
           <div className="flex min-h-11 flex-1 overflow-hidden rounded-2xl bg-white p-1 shadow-sm">
@@ -214,9 +226,13 @@ export function SupervisorMobileBoard({
           ))}
         </div>
         )}
-        {mode === 'list' && (
+        {mode === 'list' ? (
           <p className="mt-1 text-xs text-theme-accent/70">
             Present is the starting point. Mark all present, then change anyone who is off, sick, or on a half day. A weekend or holiday is suggested only when that person has no status yet.
+          </p>
+        ) : (
+          <p className="mt-1 text-xs text-theme-accent/70">
+            Each person is confirmed on their own card. Mark all present stays on List.
           </p>
         )}
       </div>
@@ -225,17 +241,25 @@ export function SupervisorMobileBoard({
         <SupervisorSwipeDeck
           key={`${department}|${selectedDate}|${query}`}
           employees={searched}
-          reviewed={reviewed}
+          confirmed={confirmed}
           department={department}
           showEntryMode={showEntryMode}
           disabled={cardsLocked}
           theme={theme}
           projectsOverride={projectsOverride}
-          onReviewed={(id) =>
-            setReviewed((prev) => {
+          onConfirmed={(id) =>
+            setConfirmed((prev) => {
               if (prev.has(id)) return prev;
               const next = new Set(prev);
               next.add(id);
+              return next;
+            })
+          }
+          onUnconfirm={(id) =>
+            setConfirmed((prev) => {
+              if (!prev.has(id)) return prev;
+              const next = new Set(prev);
+              next.delete(id);
               return next;
             })
           }
@@ -275,12 +299,12 @@ export function SupervisorMobileBoard({
         <div className="mx-auto flex w-full max-w-6xl items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold">
-              {marked} of {total} marked
+              {progressCount} of {total} {progressWord}
             </p>
             <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-white/25">
               <div
                 className="h-full rounded-full bg-white transition-all"
-                style={{ width: total === 0 ? '0%' : `${Math.round((marked / total) * 100)}%` }}
+                style={{ width: total === 0 ? '0%' : `${Math.round((progressCount / total) * 100)}%` }}
               />
             </div>
           </div>
@@ -289,8 +313,13 @@ export function SupervisorMobileBoard({
             onClick={() =>
               onSubmit(
                 employeeList
-                  .filter((emp) => !reviewed.has(emp.employee_id))
-                  .map((emp) => ({ employee_id: emp.employee_id, name: emp.name }))
+                  .filter((emp) =>
+                    mode === 'swipe' ? !confirmed.has(emp.employee_id) : !reviewed.has(emp.employee_id)
+                  )
+                  .map((emp) => ({ employee_id: emp.employee_id, name: emp.name })),
+                mode === 'swipe'
+                  ? 'Not confirmed yet. Finish this card — Confirm & Next, or the absence reason and note — before submitting. Submit would keep their current status.'
+                  : undefined
               )
             }
             disabled={cardsLocked || total === 0}

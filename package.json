@@ -9,7 +9,7 @@
     "export": "next export",
     "start": "next start",
     "lint": "next lint",
-    "test:attendance-payload": "tsx --test scripts/attendanceSubmitPayload.test.ts"
+    "test:attendance-payload": "tsx --test scripts/attendanceSubmitPayload.test.ts scripts/swipeCardChecklist.test.ts"
   },
   "dependencies": {
     "@reduxjs/toolkit": "^2.2.7",

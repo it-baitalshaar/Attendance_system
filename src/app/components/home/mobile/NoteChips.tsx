@@ -8,13 +8,26 @@ interface NoteChipsProps {
   disabled?: boolean;
   placeholder: string;
   onChange: (next: string) => void;
+  /** Explicit empty note. Used by the swipe deck so a blank note is a choice. */
+  noneLabel?: string;
+  noneSelected?: boolean;
+  onNone?: () => void;
 }
 
 /**
  * Tap a chip to store that exact string. "Other" reveals the same free-text
  * field the classic card uses. Tapping the selected chip clears the note.
  */
-export function NoteChips({ chips, value, disabled, placeholder, onChange }: NoteChipsProps) {
+export function NoteChips({
+  chips,
+  value,
+  disabled,
+  placeholder,
+  onChange,
+  noneLabel,
+  noneSelected,
+  onNone,
+}: NoteChipsProps) {
   const known = chips.some((chip) => chip === value);
   const [otherOpen, setOtherOpen] = useState(Boolean(value) && !known);
   const [draft, setDraft] = useState(value);
@@ -52,6 +65,25 @@ export function NoteChips({ chips, value, disabled, placeholder, onChange }: Not
             </button>
           );
         })}
+        {noneLabel && (
+          <button
+            type="button"
+            disabled={disabled}
+            data-no-note
+            aria-pressed={Boolean(noneSelected)}
+            onClick={() => {
+              setOtherOpen(false);
+              onNone?.();
+            }}
+            className={`min-h-11 rounded-full px-3.5 text-sm font-medium transition touch-manipulation ${
+              noneSelected
+                ? 'bg-theme-accent text-theme-white shadow-sm'
+                : 'border border-theme-accent/15 bg-white text-theme-accent hover:bg-theme-subtle'
+            }`}
+          >
+            {noneLabel}
+          </button>
+        )}
         <button
           type="button"
           disabled={disabled}

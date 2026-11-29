@@ -32,6 +32,10 @@ export interface OvertimeHoursFieldsProps {
   variant?: 'select' | 'chips';
   /** Hour values for `variant="chips"` (0–12 construction/maintenance, 0–4 other). */
   hourChoices?: number[];
+  /** Swipe deck only. Fired when a chip is tapped, not when the select changes. */
+  onChipsChange?: (kind: 'hours' | 'type') => void;
+  /** Swipe deck only. Reports whether the type chips are on screen. */
+  onChipsControls?: (controls: { showType: boolean }) => void;
 }
 
 export function OvertimeHoursFields({
@@ -42,6 +46,8 @@ export function OvertimeHoursFields({
   hoursPlaceholder,
   variant = 'select',
   hourChoices,
+  onChipsChange,
+  onChipsControls,
 }: OvertimeHoursFieldsProps) {
   const dispatch = useDispatch<AppDispatch>();
   const calendar = useOptionalOvertimeCalendarContext();
@@ -75,6 +81,11 @@ export function OvertimeHoursFields({
   });
   const showTypeSelector =
     allowedTypes.length > 1 || !allowedTypes.includes(DEFAULT_OVERTIME_TYPE);
+
+  React.useEffect(() => {
+    if (variant !== 'chips' || !onChipsControls) return;
+    onChipsControls({ showType: Boolean(show) && showTypeSelector });
+  }, [variant, show, showTypeSelector, onChipsControls]);
 
   const persistedType = normalizeOvertimeType(proj?.overtime_type);
   const typeVal = allowedTypes.includes(persistedType)
@@ -199,7 +210,10 @@ export function OvertimeHoursFields({
                     key={k}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => commitType(k)}
+                    onClick={() => {
+                      commitType(k);
+                      onChipsChange?.('type');
+                    }}
                     className={`min-h-11 rounded-full px-3.5 text-left text-sm font-medium touch-manipulation ${
                       selected
                         ? 'bg-theme-primary text-white shadow-sm'
@@ -238,7 +252,10 @@ export function OvertimeHoursFields({
           min={0}
           max={Math.max(...choices)}
           quick={overtimeQuick}
-          onChange={commitHours}
+          onChange={(hours) => {
+            commitHours(hours);
+            onChipsChange?.('hours');
+          }}
         />
       ) : (
         <select

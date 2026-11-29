@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { DepartmentTheme } from '@/app/constants/themes';
 import type { HomeEmployee } from '@/app/types/home';
+import { EMPTY_SWIPE_TOUCHES, type SwipeTouchState } from '@/app/lib/swipeCardChecklist';
 import { SupervisorMobileCard } from './SupervisorMobileCard';
 import type { ProjectNameOverride } from './ProjectHoursEditor';
 
@@ -10,34 +11,36 @@ const SLIDE_MS = 280;
 
 interface SupervisorSwipeDeckProps {
   employees: HomeEmployee[];
-  reviewed: Set<string>;
+  confirmed: Set<string>;
   department: string;
   showEntryMode: boolean;
   disabled?: boolean;
   theme: DepartmentTheme;
   projectsOverride?: ProjectNameOverride | null;
-  onReviewed: (employeeId: string) => void;
+  onConfirmed: (employeeId: string) => void;
+  onUnconfirm: (employeeId: string) => void;
   onShowList: () => void;
 }
 
 /**
- * One employee at a time. A finished status (see SupervisorMobileCard `deck`)
- * slides to the next person who is not marked yet. A horizontal drag, or the
- * arrows, moves without marking anyone.
+ * One employee at a time. Confirm & Next (or a finished absence note) slides
+ * to the next person who is not confirmed. A horizontal drag, or the arrows,
+ * moves without confirming anyone.
  */
 export function SupervisorSwipeDeck({
   employees,
-  reviewed,
+  confirmed,
   department,
   showEntryMode,
   disabled,
   theme,
   projectsOverride,
-  onReviewed,
+  onConfirmed,
+  onUnconfirm,
   onShowList,
 }: SupervisorSwipeDeckProps) {
   const isSaqiya = theme.id === 'saqiya';
-  const firstOpen = employees.findIndex((emp) => !reviewed.has(emp.employee_id));
+  const firstOpen = employees.findIndex((emp) => !confirmed.has(emp.employee_id));
   const [index, setIndex] = useState(firstOpen < 0 ? 0 : firstOpen);
   const [slide, setSlide] = useState({ x: 0, animate: false });
   const [caughtUp, setCaughtUp] = useState(false);
@@ -48,12 +51,13 @@ export function SupervisorSwipeDeck({
   const reduceMotion = useRef(false);
   const indexRef = useRef(index);
   const employeesRef = useRef(employees);
-  const reviewedRef = useRef(reviewed);
+  const confirmedRef = useRef(confirmed);
+  const [touchesById, setTouchesById] = useState<Record<string, SwipeTouchState>>({});
   const drag = useRef<{ x: number; y: number; pointerId: number; horizontal: boolean } | null>(null);
 
   indexRef.current = index;
   employeesRef.current = employees;
-  reviewedRef.current = reviewed;
+  confirmedRef.current = confirmed;
 
   useEffect(() => {
     reduceMotion.current = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -118,11 +122,11 @@ export function SupervisorSwipeDeck({
     settle(next, next > indexRef.current ? 1 : -1);
   };
 
-  const commit = (employeeId: string) => {
-    onReviewed(employeeId);
+  const confirmAndNext = (employeeId: string) => {
+    onConfirmed(employeeId);
     if (busy.current) return;
     const list = employeesRef.current;
-    const seen = reviewedRef.current;
+    const seen = confirmedRef.current;
     const from = list.findIndex((emp) => emp.employee_id === employeeId);
     let next = -1;
     for (let i = Math.max(0, from) + 1; i < list.length; i += 1) {
@@ -189,7 +193,7 @@ export function SupervisorSwipeDeck({
   }
 
   const employee = employees[Math.min(index, employees.length - 1)];
-  const allMarked = employees.every((emp) => reviewed.has(emp.employee_id));
+  const allMarked = employees.every((emp) => confirmed.has(emp.employee_id));
   const rotating = !slide.animate && slide.x !== 0;
   const tilt = rotating ? Math.max(-6, Math.min(6, slide.x / 40)) : 0;
   const ink = isSaqiya ? 'bg-theme-primary' : 'bg-[#710D15]';
@@ -212,12 +216,12 @@ export function SupervisorSwipeDeck({
           <div className="mt-1.5 flex items-center justify-center gap-1 overflow-x-auto px-1">
             {employees.map((emp, dot) => {
               const on = dot === index;
-              const done = reviewed.has(emp.employee_id);
+              const done = confirmed.has(emp.employee_id);
               return (
                 <button
                   key={emp.employee_id}
                   type="button"
-                  aria-label={`${emp.name}, ${dot + 1} of ${employees.length}${done ? ', marked' : ''}`}
+                  aria-label={`${emp.name}, ${dot + 1} of ${employees.length}${done ? ', confirmed' : ''}`}
                   aria-current={on ? 'true' : undefined}
                   onClick={() => jump(dot)}
                   className={`h-2 shrink-0 rounded-full touch-manipulation ${
@@ -241,7 +245,7 @@ export function SupervisorSwipeDeck({
 
       <div className="mb-3 flex items-center justify-between gap-2">
         <p className="text-xs leading-snug text-theme-accent/70">
-          Swipe to move. A status jumps to the next unmarked person.
+          Swipe to look around. Present needs hours, overtime, a note, then Confirm & Next. Absent or Vacation moves on after the reason and note.
         </p>
         <button
           type="button"
@@ -254,7 +258,7 @@ export function SupervisorSwipeDeck({
 
       {(caughtUp || (allMarked && !disabled)) && (
         <div className="mb-3 flex items-center justify-between gap-2 rounded-2xl border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-900">
-          <p>Everyone in this list is marked. Review, then submit.</p>
+          <p>Everyone in this list is confirmed. Review, then submit.</p>
           <button
             type="button"
             onClick={onShowList}
@@ -294,12 +298,25 @@ export function SupervisorSwipeDeck({
             department={department}
             showEntryMode={showEntryMode}
             disabled={disabled}
-            reviewed={reviewed.has(employee.employee_id)}
+            reviewed={false}
+            confirmed={confirmed.has(employee.employee_id)}
+            touches={touchesById[employee.employee_id] ?? EMPTY_SWIPE_TOUCHES}
             theme={theme}
             projectsOverride={projectsOverride}
             deck
-            onReviewed={onReviewed}
-            onCommit={() => commit(employee.employee_id)}
+            onReviewed={() => {}}
+            onTouch={(patch) =>
+              setTouchesById((prev) => ({
+                ...prev,
+                [employee.employee_id]: {
+                  ...EMPTY_SWIPE_TOUCHES,
+                  ...prev[employee.employee_id],
+                  ...patch,
+                },
+              }))
+            }
+            onEdit={() => onUnconfirm(employee.employee_id)}
+            onConfirm={() => confirmAndNext(employee.employee_id)}
           />
         </div>
       </div>

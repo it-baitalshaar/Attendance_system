@@ -14,7 +14,7 @@ App runs at `http://localhost:3000`.
 
 ### Try the supervisor phone layout on a real phone
 
-The home page (`/`) is what supervisors use to mark daily attendance. The **Phone** layout is the default; **Classic** switches back to the previous cards (the choice is remembered in this browser). On a phone, Phone opens in **Swipe** — one employee at a time, and a finished status slides to the next person. **List** is the full set of cards. That choice is remembered too (`homeAttendancePhoneMode`).
+The home page (`/`) is what supervisors use to mark daily attendance. The **Phone** layout is the default; **Classic** switches back to the previous cards (the choice is remembered in this browser). On a phone, Phone opens in **Swipe** — one employee at a time. A working day (Present, weekend, holiday, half day) stays on the card until hours, overtime or “No overtime”, a note or “No note”, and **Confirm & Next**. Absent, sick leave, and vacation move on after the reason and note, because hours and overtime do not apply. **List** is the full set of cards, and Mark all present lives there. That choice is remembered too (`homeAttendancePhoneMode`).
 
 On the same Wi-Fi as the computer running the app:
 

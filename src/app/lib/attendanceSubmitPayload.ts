@@ -101,15 +101,15 @@ export function submitRosterIds(employeeList: Array<{ employee_id: string }>): s
  */
 export function unreviewedEmployeeIssues(
   unreviewed: Array<{ employee_id: string; name: string }>,
-  date: string
+  date: string,
+  message = 'Not marked yet. Submit would keep their current status (Present, if you have not changed them).'
 ): AttendanceValidationIssue[] {
   return unreviewed.map((emp) => ({
     employee_id: emp.employee_id,
     employee_name: emp.name,
     code: 'not_reviewed',
     severity: 'warning' as const,
-    message:
-      'Not marked yet. Submit would keep their current status (Present, if you have not changed them).',
+    message,
     date,
     hours: 0,
     overtime_hours: 0,

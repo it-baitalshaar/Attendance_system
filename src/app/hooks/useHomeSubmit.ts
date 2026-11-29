@@ -99,7 +99,10 @@ export function useHomeSubmit(state: HomeSubmitState) {
     setOverrideReason('');
   }, []);
 
-  const handleSubmitClick = (unreviewed?: Array<{ employee_id: string; name: string }>) => {
+  const handleSubmitClick = (
+    unreviewed?: Array<{ employee_id: string; name: string }>,
+    reviewMessage?: string
+  ) => {
     if (!state.selectedDepartment) {
       alert('Please select a department.');
       return;
@@ -108,7 +111,7 @@ export function useHomeSubmit(state: HomeSubmitState) {
     const { rows, checkHours } = buildValidationRows();
     const reviewList = Array.isArray(unreviewed) ? unreviewed : [];
     const issues = [
-      ...unreviewedEmployeeIssues(reviewList, state.selectedDate),
+      ...unreviewedEmployeeIssues(reviewList, state.selectedDate, reviewMessage),
       ...validateAttendanceSubmission(rows, {
         checkHours,
         date: state.selectedDate,
