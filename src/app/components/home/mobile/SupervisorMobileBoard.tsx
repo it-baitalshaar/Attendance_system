@@ -24,7 +24,7 @@ interface SupervisorMobileBoardProps {
   department: string;
   selectedDate: string;
   theme: DepartmentTheme;
-  onSubmit: () => void;
+  onSubmit: (unreviewed: Array<{ employee_id: string; name: string }>) => void;
   projectsOverride?: ProjectNameOverride | null;
 }
 
@@ -286,7 +286,13 @@ export function SupervisorMobileBoard({
           </div>
           <button
             type="button"
-            onClick={onSubmit}
+            onClick={() =>
+              onSubmit(
+                employeeList
+                  .filter((emp) => !reviewed.has(emp.employee_id))
+                  .map((emp) => ({ employee_id: emp.employee_id, name: emp.name }))
+              )
+            }
             disabled={cardsLocked || total === 0}
             className="min-h-12 shrink-0 rounded-2xl bg-white px-5 text-sm font-semibold text-theme-accent shadow-sm touch-manipulation disabled:opacity-50"
           >

@@ -12,6 +12,11 @@ import {
   type AttendanceValidationIssue,
 } from '@/app/lib/attendanceSubmissionValidation';
 import { useOptionalOvertimeCalendarContext } from '@/app/context/OvertimeCalendarContext';
+import {
+  buildAttendanceOnlyEntries,
+  buildHoursModeSubmit,
+  unreviewedEmployeeIssues,
+} from '@/app/lib/attendanceSubmitPayload';
 
 export interface HomeSubmitState {
   employeeList: HomeEmployee[];
@@ -94,18 +99,22 @@ export function useHomeSubmit(state: HomeSubmitState) {
     setOverrideReason('');
   }, []);
 
-  const handleSubmitClick = () => {
+  const handleSubmitClick = (unreviewed?: Array<{ employee_id: string; name: string }>) => {
     if (!state.selectedDepartment) {
       alert('Please select a department.');
       return;
     }
 
     const { rows, checkHours } = buildValidationRows();
-    const issues = validateAttendanceSubmission(rows, {
-      checkHours,
-      date: state.selectedDate,
-      weekendDays: calendar?.config.weekendDays ?? [],
-    });
+    const reviewList = Array.isArray(unreviewed) ? unreviewed : [];
+    const issues = [
+      ...unreviewedEmployeeIssues(reviewList, state.selectedDate),
+      ...validateAttendanceSubmission(rows, {
+        checkHours,
+        date: state.selectedDate,
+        weekendDays: calendar?.config.weekendDays ?? [],
+      }),
+    ];
 
     if (issues.length > 0) {
       setValidationIssues(issues);
@@ -145,36 +154,14 @@ export function useHomeSubmit(state: HomeSubmitState) {
 
     try {
       if (state.showEntryMode) {
-        const employeesPayload = state.employeeList.map((e) => {
-          const reduxEmp = state.employees.find((r: any) => r.employee_id === e.employee_id);
-          return {
-            employee_id: e.employee_id,
-            name: e.name,
-            position: e.position,
-            department: e.department,
-            overtime_enabled: reduxEmp?.overtime_enabled !== false,
-            projects: reduxEmp?.projects ?? { projectId: [], tthour: 0 },
-          };
-        });
-        const employees_statis = state.employeeList.map((e) => {
-          const reduxEmp = state.employees.find((r: any) => r.employee_id === e.employee_id);
-          return {
-            employee_id: e.employee_id,
-            employee_status: reduxEmp?.employee_status ?? [{ status_attendance: null, status_employee: null, note: null }],
-          };
-        });
-        entries = state.employeeList.map((e) => {
-          const reduxEmp = state.employees.find((r: any) => r.employee_id === e.employee_id);
-          const status = (reduxEmp?.employee_status?.[0]?.status_attendance ?? 'present') as AttendanceStatus;
-          const notes = reduxEmp?.employee_status?.[0]?.note ?? null;
-          return { employee_id: e.employee_id, status, notes };
-        });
+        const built = buildHoursModeSubmit(state.employeeList, state.employees);
+        entries = built.entries;
         const res = await fetch('/api/submitAttendance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            employees: employeesPayload,
-            employees_statis,
+            employees: built.employees,
+            employees_statis: built.employees_statis,
             department: state.departmentForFetch,
             selectedDate: state.selectedDate,
             ...(overrideText ? { validation_override_reason: overrideText } : {}),
@@ -194,11 +181,7 @@ export function useHomeSubmit(state: HomeSubmitState) {
           return;
         }
       } else {
-        entries = state.employeeList.map((e) => ({
-          employee_id: e.employee_id,
-          status: (state.attendanceEntries[e.employee_id]?.status ?? 'present') as AttendanceStatus,
-          notes: state.attendanceEntries[e.employee_id]?.notes ?? null,
-        }));
+        entries = buildAttendanceOnlyEntries(state.employeeList, state.attendanceEntries);
         const res = await fetch('/api/submitAttendance', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

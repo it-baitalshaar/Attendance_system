@@ -62,7 +62,7 @@ export function useAdminAuth(initialTab: AdminTab = 'employees') {
           .single();
 
         if (!profile || (profile as any).role !== 'admin') {
-          router.replace('/app/not-authorized');
+          router.replace('/not-authorized');
           return;
         }
         setCurrentUserId(userData.user.id);

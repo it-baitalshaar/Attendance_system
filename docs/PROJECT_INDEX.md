@@ -35,6 +35,7 @@
 ```bash
 pnpm dev          # http://localhost:3000
 pnpm dev:lan      # next dev -H 0.0.0.0 — open http://<PC-LAN-IP>:3000 from a phone on the same Wi-Fi
+pnpm test:attendance-payload  # classic and phone submit the same roster and body
 pnpm build && pnpm start
 ```
 
@@ -68,7 +69,7 @@ pnpm build && pnpm start
 
 **Middleware rules:**
 - Unauthenticated → `/login`
-- Non-admin on `/admin` → `/not-authorized` (note: redirect path uses `/app/not-authorized` — page is at `/not-authorized`)
+- Non-admin on `/admin` → `/not-authorized` (middleware and `useAdminAuth`). The denied page links back to `/login`
 - Logged-in user with today's `Track_Attendance` row → `/already-attended` (skipped for `/admin`)
 - API routes skip middleware session checks
 
@@ -234,6 +235,7 @@ src/
     ├── components/home/          # Home page sub-components
     │   ├── HomeLayoutToggle.tsx  # Phone vs Classic supervisor layout
     │   └── mobile/               # Phone attendance cards + swipe deck (same Redux writes as the classic cards)
+    ├── lib/attendanceSubmitPayload.ts  # Shared submit body for classic and phone (roster is never filtered)
     ├── components/theme/         # Al Saqiya branding, GeometricDivider
     ├── component/                # Legacy shared UI (EmployeeCard, OvertimeHoursFields, etc.)
     ├── constants/                # departments, themes, overtime, workerCardReportAr
@@ -432,6 +434,7 @@ Spec: `docs/BIOTIME_TO_SUPABASE_OFFICE_SYNC_SPEC.md`
 
 | Date (approx) | Commit theme | Area |
 |---------------|--------------|------|
+| 2026-11-29 | **Phone/classic submit parity for the live test**: Construction `EmployeeCard` no longer forces Present when it mounts over an existing mark (Phone → Classic keeps Absent, Vacation, and subtypes). Phone Submit warns, through the existing issues dialog, when any card was not marked; Classic is unchanged. Both views build the post body in `attendanceSubmitPayload.ts` (`pnpm test:attendance-payload`). Non-admin `/admin` now lands on `/not-authorized` (the old `/app/not-authorized` path 404ed). No schema or payroll change | `EmployeeCard.tsx`, `useHomeSubmit.ts`, `attendanceSubmitPayload.ts`, `SupervisorMobileBoard.tsx`, `middleware.ts`, `useAdminAuth.ts`, `scripts/attendanceSubmitPayload.test.ts`, index §3 §8 §16 |
 | 2026-11-29 | **Swipe deck on the phone attendance layout**: inside Phone, **Swipe** shows one employee full width. Present, Vacation, an absence reason, or an attendance type slides to the next unmarked person; a horizontal drag or the arrows move without marking. **List** is the card grid. Swipe is the default below 768px when nothing is saved; the choice is `localStorage` `homeAttendancePhoneMode`. Same Redux writes, no schema or payroll change | `SupervisorSwipeDeck.tsx`, `SupervisorMobileBoard.tsx`, `SupervisorMobileCard.tsx` (`deck`), index §0 §4 §8 §16 |
 | 2026-11-29 | **Phone layout for supervisor attendance**: home (`/`) defaults to a mobile-first card list (one employee per card, big status buttons, project/hour steppers, per-department note chips, mark-all-present, sticky X-of-Y submit). Classic cards stay behind a Phone/Classic toggle (`homeAttendanceLayout`). Writes go through the existing Redux actions and `useHomeSubmit` — no payroll, validation, or schema change. Note chips live in `constants/supervisorNotes/` (Construction, Maintenance, Saqiya), seeded from the free-text notes field because live `Attendance` rows were not in the connected database. `pnpm dev:lan` binds the dev server on the LAN | `page.tsx`, `components/home/mobile/*`, `components/home/HomeLayoutToggle.tsx`, `constants/supervisorNotes/*`, `lib/attendanceNotesFormat.ts`, `lib/fetchAttendanceProjects.ts`, `OvertimeHoursFields` chips variant, `package.json` `dev:lan`, index §0 §1 §4 §8 §16 |
 | 2026-11-29 | **Weekend notes only on real weekend days**: the `Weekend` attendance type is free text in `Attendance.notes`, so a `status_attendance='Present'` row could still print "Weekend" in the report NOTES column. Now the department's `weekend_days` decides: `validateAttendanceSubmission` gained `date` + `weekendDays` options and a new `weekend_on_workday` error (wired in `useHomeSubmit` and both `/api/submitAttendance` flows, so a stale client cannot bypass it); the Weekend button is disabled on working days in `AttendanceEmployeeCard` / `EmployeeCard`, and `EmployeeCard` stops re-checking Weekend from stored notes; `buildAttendanceReport` accepts `departments` and only trusts a notes `Attendance type: Weekend` override on a real weekend day, otherwise `stripWeekendMarker` removes the marker line (free prose kept). Report/salary callers pass `departments`; omitting it keeps the legacy path. Backfill: the Weekend marker was cleared from **118** historical rows that sat on a non-weekend day (117 → `notes` NULL, 1 row of real prose preserved). `DEFAULT_WEEKEND_DAYS_BY_DEPARTMENT` gained `saqiya: [5]`. `status_attendance` was left untouched — **102** rows still carry a Weekend *status* on a non-weekend day (100 of them on the "other" weekly off: Construction Sun 39, Maintenance Sat 37, SAQIYA Sun 20; 5 on odd weekdays, 1 with OT) and are awaiting a decision | `attendanceSubmissionValidation.ts`, `attendanceReportService.ts`, `overtimeCalendar.ts`, `api/attendance-report/route.ts`, `api/submitAttendance/route.ts`, `useHomeSubmit.ts`, `AttendanceEmployeeCard.tsx`, `EmployeeCard.tsx`, `fetchAttendanceReportForApi.ts`, index §12 §16 |

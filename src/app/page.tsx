@@ -164,7 +164,7 @@ export default function Home() {
             <div className="mt-6 sm:mt-8 w-full flex justify-center">
               <button
                 type="button"
-                onClick={submit.handleSubmitClick}
+                onClick={() => submit.handleSubmitClick()}
                 disabled={state.cardsLocked}
                 className={`w-full sm:w-auto min-h-[48px] px-6 py-3 text-theme-white rounded-theme-card disabled:opacity-50 touch-manipulation font-medium ${
                   isSaqiya
