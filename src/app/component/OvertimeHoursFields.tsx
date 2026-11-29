@@ -13,6 +13,7 @@ import {
   DEFAULT_OVERTIME_TYPE,
   normalizeOvertimeType,
 } from '@/app/constants/overtime';
+import { HourStepper } from '@/app/components/home/mobile/HourStepper';
 
 const OVERTIME_TYPES = Object.keys(OVERTIME_TYPE_LABELS) as OvertimeType[];
 
@@ -24,6 +25,13 @@ export interface OvertimeHoursFieldsProps {
   /** Options for the hours `<select>` (e.g. from renderOvertime()). */
   hoursSelectChildren: React.ReactNode;
   hoursPlaceholder: string;
+  /**
+   * `chips` swaps the two `<select>`s for tap targets. The dispatched
+   * `overtime_hours` payload is unchanged.
+   */
+  variant?: 'select' | 'chips';
+  /** Hour values for `variant="chips"` (0–12 construction/maintenance, 0–4 other). */
+  hourChoices?: number[];
 }
 
 export function OvertimeHoursFields({
@@ -32,6 +40,8 @@ export function OvertimeHoursFields({
   show,
   hoursSelectChildren,
   hoursPlaceholder,
+  variant = 'select',
+  hourChoices,
 }: OvertimeHoursFieldsProps) {
   const dispatch = useDispatch<AppDispatch>();
   const calendar = useOptionalOvertimeCalendarContext();
@@ -129,8 +139,7 @@ export function OvertimeHoursFields({
     project_index,
   ]);
 
-  const handleTypeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const t = normalizeOvertimeType(e.target.value);
+  const commitType = (t: OvertimeType) => {
     const h = typeof proj?.overtime === 'number' ? proj.overtime : 0;
     dispatch(
       overtime_hours({
@@ -142,8 +151,7 @@ export function OvertimeHoursFields({
     );
   };
 
-  const handleHoursChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const hours = parseInt(e.target.value, 10);
+  const commitHours = (hours: number) => {
     dispatch(
       overtime_hours({
         overtime_Hours: hours,
@@ -152,6 +160,14 @@ export function OvertimeHoursFields({
         overtime_type: typeVal,
       })
     );
+  };
+
+  const handleTypeChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    commitType(normalizeOvertimeType(e.target.value));
+  };
+
+  const handleHoursChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
+    commitHours(parseInt(e.target.value, 10));
   };
 
   if (!show) return null;
@@ -163,6 +179,10 @@ export function OvertimeHoursFields({
         : 'Default: weekend overtime for this date'
       : null;
 
+  const choices = hourChoices && hourChoices.length > 0 ? hourChoices : [0];
+  const overtimeQuick = choices.filter((n) => [0, 1, 2, 4, 8].includes(n));
+  const overtimeValue = typeof hoursNum === 'number' && Number.isFinite(hoursNum) ? hoursNum : 0;
+
   return (
     <div className="w-full mt-5 space-y-2">
       {showTypeSelector && (
@@ -170,17 +190,40 @@ export function OvertimeHoursFields({
           <label className="block text-sm font-medium text-gray-800 w-full text-left">
             Overtime type
           </label>
-          <select
-            value={typeVal}
-            onChange={handleTypeChange}
-            className="text-black p-2 border rounded-lg focus:ring focus:ring-blue-200 w-full"
-          >
-            {allowedTypes.map((k) => (
-              <option key={k} value={k}>
-                {OVERTIME_TYPE_LABELS[k]}
-              </option>
-            ))}
-          </select>
+          {variant === 'chips' ? (
+            <div className="flex flex-wrap gap-2">
+              {allowedTypes.map((k) => {
+                const selected = typeVal === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => commitType(k)}
+                    className={`min-h-11 rounded-full px-3.5 text-left text-sm font-medium touch-manipulation ${
+                      selected
+                        ? 'bg-theme-primary text-white shadow-sm'
+                        : 'border border-gray-300 bg-white text-gray-800'
+                    }`}
+                  >
+                    {OVERTIME_TYPE_LABELS[k]}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <select
+              value={typeVal}
+              onChange={handleTypeChange}
+              className="text-black p-2 border rounded-lg focus:ring focus:ring-blue-200 w-full"
+            >
+              {allowedTypes.map((k) => (
+                <option key={k} value={k}>
+                  {OVERTIME_TYPE_LABELS[k]}
+                </option>
+              ))}
+            </select>
+          )}
           {calendarHint && (
             <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
               {calendarHint}
@@ -188,16 +231,27 @@ export function OvertimeHoursFields({
           )}
         </>
       )}
-      <select
-        value={hoursSelectValue}
-        onChange={handleHoursChange}
-        className="text-black p-2 border rounded-lg focus:ring focus:ring-blue-200 w-full"
-      >
-        <option value="" disabled>
-          {hoursPlaceholder}
-        </option>
-        {hoursSelectChildren}
-      </select>
+      {variant === 'chips' ? (
+        <HourStepper
+          label={hoursPlaceholder}
+          value={overtimeValue}
+          min={0}
+          max={Math.max(...choices)}
+          quick={overtimeQuick}
+          onChange={commitHours}
+        />
+      ) : (
+        <select
+          value={hoursSelectValue}
+          onChange={handleHoursChange}
+          className="text-black p-2 border rounded-lg focus:ring focus:ring-blue-200 w-full"
+        >
+          <option value="" disabled>
+            {hoursPlaceholder}
+          </option>
+          {hoursSelectChildren}
+        </select>
+      )}
     </div>
   );
 }

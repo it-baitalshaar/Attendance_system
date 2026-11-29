@@ -12,6 +12,19 @@ pnpm dev
 
 App runs at `http://localhost:3000`.
 
+### Try the supervisor phone layout on a real phone
+
+The home page (`/`) is what supervisors use to mark daily attendance. The **Phone** layout is the default; **Classic** switches back to the previous cards (the choice is remembered in this browser).
+
+On the same Wi-Fi as the computer running the app:
+
+```bash
+pnpm dev:lan
+# or: npx next dev -H 0.0.0.0
+```
+
+Then open `http://<PC-LAN-IP>:3000` on the phone (the computer's local address, for example `http://192.168.1.20:3000`). Port 3000 must be allowed through the computer's firewall. A Vercel preview URL, when the branch is connected to the Vercel project, is the other way to open it without being on that network.
+
 ## Environment variables
 
 Required app env vars:

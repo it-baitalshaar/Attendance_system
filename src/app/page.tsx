@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useState } from 'react';
 import { useHomeAuth } from './hooks/useHomeAuth';
 import { useHomePageState } from './hooks/useHomePageState';
 import { useHomeSubmit } from './hooks/useHomeSubmit';
@@ -12,6 +13,8 @@ import { HomeCalendarDayBanner } from './components/home/HomeCalendarDayBanner';
 import { HomeEntryModeSection } from './components/home/HomeEntryModeSection';
 import { HomeLockedBanner } from './components/home/HomeLockedBanner';
 import { HomeEmployeeGrid } from './components/home/HomeEmployeeGrid';
+import { HomeLayoutToggle, type HomeAttendanceLayout } from './components/home/HomeLayoutToggle';
+import { SupervisorMobileBoard } from './components/home/mobile/SupervisorMobileBoard';
 import { HomeModals } from './components/home/HomeModals';
 import { GeometricDivider } from './components/theme';
 import { OvertimeCalendarProvider } from './context/OvertimeCalendarContext';
@@ -42,11 +45,25 @@ export default function Home() {
   });
 
   const isSaqiya = theme.id === 'saqiya';
+  const [layout, setLayout] = useState<HomeAttendanceLayout>('phone');
+
+  useEffect(() => {
+    const saved = window.localStorage.getItem('homeAttendanceLayout');
+    if (saved === 'classic' || saved === 'phone') setLayout(saved);
+  }, []);
+
+  const chooseLayout = (next: HomeAttendanceLayout) => {
+    setLayout(next);
+    window.localStorage.setItem('homeAttendanceLayout', next);
+  };
+
+  const phoneLayout = layout === 'phone';
+
   return (
     <main
-      className={`${theme.themeClass} mt-0 sm:mt-0 flex flex-col items-center justify-center relative min-h-screen pb-12 px-3 sm:px-4 ${
-        isSaqiya ? 'bg-theme-subtle' : ''
-      }`}
+      className={`${theme.themeClass} mt-0 sm:mt-0 flex flex-col items-center justify-center relative min-h-screen px-3 sm:px-4 ${
+        phoneLayout ? 'bg-theme-subtle pb-28' : 'pb-12'
+      } ${isSaqiya ? 'bg-theme-subtle' : ''}`}
     >
       <button
         onClick={handleLogout}
@@ -59,7 +76,11 @@ export default function Home() {
         Logout
       </button>
 
-      <div className={`flex flex-col items-center justify-center w-full max-w-4xl ${isSaqiya ? 'gap-0' : ''}`}>
+      <div
+        className={`flex flex-col items-center justify-center w-full ${
+          phoneLayout ? 'max-w-6xl' : 'max-w-4xl'
+        } ${isSaqiya ? 'gap-0' : ''}`}
+      >
         <HomeHeader userDisplay={userDisplay} theme={theme} />
         {isSaqiya && (
           <>
@@ -78,6 +99,7 @@ export default function Home() {
           allowFutureAttendance={allowFutureAttendance}
           maxFutureDays={maxFutureDays}
         />
+        <HomeLayoutToggle layout={layout} onChange={chooseLayout} theme={theme} />
         <HomeAttendanceBanner
           selectedDepartment={state.selectedDepartment}
           selectedDate={state.selectedDate}
@@ -91,15 +113,17 @@ export default function Home() {
         >
           <CalendarOvertimeDefaultsSync />
           <HomeCalendarDayBanner theme={theme} />
-          <HomeEntryModeSection
-            selectedDepartment={state.selectedDepartment}
-            showEntryMode={state.showEntryMode}
-            entryMode={state.entryMode}
-            setEntryMode={state.setEntryMode}
-            showOnlyExceptions={state.showOnlyExceptions}
-            setShowOnlyExceptions={state.setShowOnlyExceptions}
-            theme={theme}
-          />
+          {!phoneLayout && (
+            <HomeEntryModeSection
+              selectedDepartment={state.selectedDepartment}
+              showEntryMode={state.showEntryMode}
+              entryMode={state.entryMode}
+              setEntryMode={state.setEntryMode}
+              showOnlyExceptions={state.showOnlyExceptions}
+              setShowOnlyExceptions={state.setShowOnlyExceptions}
+              theme={theme}
+            />
+          )}
           <HomeLockedBanner
             existingSubmission={state.existingSubmission}
             cardsLocked={state.cardsLocked}
@@ -114,16 +138,29 @@ export default function Home() {
               You are editing an already submitted attendance.
             </p>
           )}
-          <HomeEmployeeGrid
-            loading={state.loading}
-            displayList={state.displayList}
-            showEntryMode={state.showEntryMode}
-            entryMode={state.entryMode}
-            attendanceEntries={state.attendanceEntries}
-            cardsLocked={state.cardsLocked}
-            theme={theme}
-          />
-          {state.selectedDepartment && state.employeeList.length > 0 && (
+          {phoneLayout ? (
+            <SupervisorMobileBoard
+              employeeList={state.employeeList}
+              loading={state.loading}
+              cardsLocked={state.cardsLocked}
+              showEntryMode={state.showEntryMode}
+              department={state.departmentForFetch}
+              selectedDate={state.selectedDate}
+              theme={theme}
+              onSubmit={submit.handleSubmitClick}
+            />
+          ) : (
+            <HomeEmployeeGrid
+              loading={state.loading}
+              displayList={state.displayList}
+              showEntryMode={state.showEntryMode}
+              entryMode={state.entryMode}
+              attendanceEntries={state.attendanceEntries}
+              cardsLocked={state.cardsLocked}
+              theme={theme}
+            />
+          )}
+          {!phoneLayout && state.selectedDepartment && state.employeeList.length > 0 && (
             <div className="mt-6 sm:mt-8 w-full flex justify-center">
               <button
                 type="button"
