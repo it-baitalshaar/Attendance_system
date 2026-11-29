@@ -140,7 +140,7 @@ export async function fetchAttendanceReportForApi(
   })) as RawEmployeeRow[];
 
   const report = buildAttendanceReport({
-    attRows,
+    attRows: attRows,
     attProjRows: attProj,
     projectNameById,
     employees,
@@ -149,6 +149,22 @@ export async function fetchAttendanceReportForApi(
     vacationsByEmployee,
     periodFrom: from,
     periodTo: to,
+    departments: await fetchReportDepartments(supabase),
   });
   return { report, from, to, error: null };
+}
+
+/**
+ * Department weekend config for the report rules. Failing to read it must not
+ * break the report — an empty list keeps the legacy (marker always trusted) path.
+ */
+async function fetchReportDepartments(
+  supabase: SupabaseClient
+): Promise<{ name: string; weekend_days?: number[] | null }[]> {
+  const { data, error } = await supabase.from('departments').select('name, weekend_days');
+  if (error) {
+    console.warn('[attendance-report] Could not load department weekends:', error.message);
+    return [];
+  }
+  return (data ?? []) as { name: string; weekend_days?: number[] | null }[];
 }

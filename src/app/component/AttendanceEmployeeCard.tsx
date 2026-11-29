@@ -4,6 +4,8 @@ import React, { useState, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { RootState } from '@/redux/store';
 import { setAttendanceEntry, setAttendanceNotes, type AttendanceStatus } from '@/redux/slice';
+import { useOptionalOvertimeCalendarContext } from '@/app/context/OvertimeCalendarContext';
+import { formatWeekendDaysSummary, isWeekendForDepartment } from '@/app/lib/overtimeCalendar';
 
 const ATTENDANCE_TYPE_PREFIX = 'Attendance type: ';
 const PROJECTS_PREFIX = 'Projects: ';
@@ -84,6 +86,19 @@ export default function AttendanceEmployeeCard({ employee, disabled, variant = '
   const notes = entry?.notes ?? '';
 
   const { attendanceType, projectsText, userNote } = useMemo(() => parseNotes(notes), [notes]);
+
+  // Weekend is only a valid attendance type on the department's configured weekend
+  // days. Fail open when the calendar context is unavailable or unconfigured.
+  const calendar = useOptionalOvertimeCalendarContext();
+  const weekendDays = calendar?.config.weekendDays ?? [];
+  const selectedDate = calendar?.selectedDate ?? '';
+  const weekendRuleKnown = Boolean(selectedDate) && weekendDays.length > 0;
+  const isWeekendDay =
+    !weekendRuleKnown || isWeekendForDepartment(selectedDate, weekendDays);
+  const weekendDisabled = Boolean(disabled) || !isWeekendDay;
+  const weekendHint = weekendRuleKnown
+    ? `Weekend is ${formatWeekendDaysSummary(weekendDays)} for this department`
+    : '';
 
   const handleStatusChange = (value: AttendanceStatus) => {
     if (disabled) return;
@@ -201,11 +216,19 @@ export default function AttendanceEmployeeCard({ employee, disabled, variant = '
               <div className="flex flex-wrap gap-2 justify-center">
                 <button
                   type="button"
-                  disabled={disabled}
-                  onClick={() => handleStandardAttendanceType(attendanceType === 'Weekend' ? 'Present' : 'Weekend')}
+                  disabled={weekendDisabled}
+                  title={weekendDisabled && weekendHint ? weekendHint : undefined}
+                  onClick={() => {
+                    if (weekendDisabled) return;
+                    handleStandardAttendanceType(attendanceType === 'Weekend' ? 'Present' : 'Weekend');
+                  }}
                   aria-pressed={attendanceType === 'Weekend'}
                   className={`min-h-[40px] px-3 py-2 rounded-theme-card text-white text-sm font-medium touch-manipulation ${
-                    attendanceType === 'Weekend' ? `bg-blue-600 ${selectedRing}` : 'bg-blue-600/60 hover:bg-blue-600/80'
+                    attendanceType === 'Weekend'
+                      ? `bg-blue-600 ${selectedRing}`
+                      : weekendDisabled
+                        ? 'bg-blue-600/30 cursor-not-allowed opacity-60'
+                        : 'bg-blue-600/60 hover:bg-blue-600/80'
                   }`}
                 >
                   <span className="inline-flex items-center gap-1.5">
@@ -242,6 +265,11 @@ export default function AttendanceEmployeeCard({ employee, disabled, variant = '
                   </span>
                 </button>
               </div>
+              {weekendRuleKnown && !isWeekendDay && (
+                <p className={`text-xs ${isSaqiya ? 'text-theme-primary/80' : 'text-white/80'}`}>
+                  {weekendHint} — Weekend can only be selected on that day.
+                </p>
+              )}
             </div>
             <div className="w-full space-y-1.5">
           <button

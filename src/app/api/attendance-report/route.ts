@@ -290,6 +290,7 @@ export async function GET(request: Request) {
       vacationsByEmployee,
       periodFrom: from,
       periodTo: to,
+      departments: await fetchReportDepartments(supabase),
     });
 
     const submissions = await fetchSubmissionOverrides(supabase, from, to, department);
@@ -308,4 +309,19 @@ export async function GET(request: Request) {
       { status: 500 }
     );
   }
+}
+
+/**
+ * Department weekend config for the report rules. Failing to read it must not
+ * break the report — an empty list keeps the legacy (marker always trusted) path.
+ */
+async function fetchReportDepartments(
+  supabase: ReturnType<typeof createSupabaseServerComponentClient>
+): Promise<{ name: string; weekend_days?: number[] | null }[]> {
+  const { data, error } = await supabase.from('departments').select('name, weekend_days');
+  if (error) {
+    console.warn('[attendance-report] Could not load department weekends:', error.message);
+    return [];
+  }
+  return (data ?? []) as { name: string; weekend_days?: number[] | null }[];
 }

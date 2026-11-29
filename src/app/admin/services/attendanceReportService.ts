@@ -12,6 +12,8 @@ import { resolveProjectDisplayName } from '@/lib/projectDisplayName';
 import { bucketOvertimeHours } from './payrollCalculation';
 import { maxRegularHoursForStatus } from '@/app/lib/employeeRegularHours';
 import { clampVacationRange } from '@/app/lib/attendanceReportVacation';
+import { isWeekendForDepartment, resolveWeekendDaysForDepartment } from '@/app/lib/overtimeCalendar';
+import { stripWeekendMarker } from '@/app/lib/attendanceSubmissionValidation';
 import {
   assignSickLeaveTiers,
   summarizeEmployeeSickLeave,
@@ -109,6 +111,14 @@ export interface BuildReportInput {
    * Used so an SL day at the start of the period can inherit the previous project's name.
    */
   lookbackWorkDaysByEmployee?: Map<string, LookbackWorkDay[]>;
+  /**
+   * Department weekend config (`departments.name` + `weekend_days`). Used so a
+   * "Weekend" marker is only honored on a day that is actually a weekend for the
+   * record's department; on a working day the marker is stripped instead of being
+   * printed in NOTES next to a `P` status. Optional — omitting it keeps the legacy
+   * behaviour (marker always trusted).
+   */
+  departments?: { name: string; weekend_days?: number[] | null }[];
 }
 
 /**
@@ -133,6 +143,7 @@ export function buildAttendanceReport(
     priorSickLeaveDaysByEmployee = new Map(),
     lookbackWorkDaysByEmployee = new Map(),
     vacationsByEmployee = new Map(),
+    departments = [],
     periodFrom,
     periodTo,
   } = input;
@@ -150,6 +161,23 @@ export function buildAttendanceReport(
 
   const employeeMap = new Map<string, RawEmployeeRow>();
   employees.forEach((e) => employeeMap.set(e.employee_id, e));
+
+  /** Weekend DOWs for a department, falling back to the built-in defaults. */
+  const weekendDaysFor = (departmentName: string | null | undefined): number[] => {
+    const key = (departmentName ?? '').trim();
+    if (!key) return [];
+    const row = departments.find((d) => (d.name ?? '').trim().toLowerCase() === key.toLowerCase());
+    return resolveWeekendDaysForDepartment(key, row?.weekend_days);
+  };
+  const weekendCache = new Map<string, number[]>();
+  const getWeekendDays = (departmentName: string | null | undefined): number[] => {
+    const cacheKey = (departmentName ?? '').trim().toLowerCase();
+    const cached = weekendCache.get(cacheKey);
+    if (cached) return cached;
+    const days = weekendDaysFor(departmentName);
+    weekendCache.set(cacheKey, days);
+    return days;
+  };
 
   // Group by employee_id + date (one day record per key)
   type Key = string;
@@ -199,9 +227,31 @@ export function buildAttendanceReport(
 
     // Notes "Attendance type: Weekend/Holiday-Work" override status_attendance.
     // Some records have status_attendance='Present' but the real type is in notes.
+    // A Weekend marker is only trusted on a day that is a weekend for the record's
+    // department; on a working day it is a stale marker and is dropped so it can
+    // never print "Weekend" beside a `P`.
+    const dayDate = dateOnly(att.date);
+    const recordDept =
+      (att.department ?? '').trim() || (employeeMap.get(att.employee_id)?.department ?? '').trim();
+    const recurringWeekendDays = getWeekendDays(recordDept);
+    const isWeekendDay =
+      recurringWeekendDays.length > 0 && isWeekendForDepartment(dayDate, recurringWeekendDays);
+
     const saRaw = att.status_attendance?.trim() ?? '';
-    const notesType = (att.notes ?? '').match(/Attendance\s+type:\s*(.+?)(?:\n|$)/i)?.[1]?.trim() ?? '';
+    const notesTypeRaw =
+      (att.notes ?? '').match(/Attendance\s+type:\s*(.+?)(?:\n|$)/i)?.[1]?.trim() ?? '';
+    const notesType =
+      notesTypeRaw &&
+      !(notesTypeRaw.toLowerCase() === 'weekend' && recurringWeekendDays.length > 0 && !isWeekendDay)
+        ? notesTypeRaw
+        : '';
     const sa = notesType || saRaw;
+
+    // Stale Weekend marker on a working day: keep the rest of the note, drop the marker.
+    const dayNotes =
+      recurringWeekendDays.length > 0 && !isWeekendDay
+        ? stripWeekendMarker(att.notes)
+        : (att.notes ?? null);
 
     const { overtime_normal, overtime_holiday, overtime_public_holiday } = addOvertimeToBuckets(
       projRows,
@@ -216,12 +266,12 @@ export function buildAttendanceReport(
       existing.overtime_holiday += overtime_holiday;
       existing.overtime_public_holiday += overtime_public_holiday;
       existing.projectParts.push(...projectParts);
-      if (!existing.notes && att.notes) existing.notes = att.notes;
+      if (!existing.notes && dayNotes) existing.notes = dayNotes;
     } else {
       dayDataByKey.set(k, {
         status: att.status,
         status_attendance: sa || att.status_attendance,
-        notes: att.notes,
+        notes: dayNotes,
         working_hours,
         raw_overtime,
         overtime_normal,

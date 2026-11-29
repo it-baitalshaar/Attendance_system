@@ -18,6 +18,7 @@ export const WEEKDAY_OPTIONS = [
 export const DEFAULT_WEEKEND_DAYS_BY_DEPARTMENT: Record<string, number[]> = {
   construction: [6],
   maintenance: [0],
+  saqiya: [5],
 };
 
 export interface OvertimeCalendarConfig {

@@ -10,6 +10,7 @@ import OthersComponents from './OthersComponent';
 import debounce from 'lodash/debounce';
 import { OVERTIME_TYPE_LABELS, normalizeOvertimeType } from '@/app/constants/overtime';
 import { useOptionalOvertimeCalendarContext } from '@/app/context/OvertimeCalendarContext';
+import { isWeekendForDepartment, formatWeekendDaysSummary } from '@/app/lib/overtimeCalendar';
 
 interface Employee {
   id: string;
@@ -87,6 +88,14 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
   const department = useSelector((state: RootState) => state.project.department);
   const calendar = useOptionalOvertimeCalendarContext();
 
+  // Weekend is only selectable on the department's configured weekend days.
+  // Fail open when the calendar is unavailable or has no weekend configured.
+  const weekendRuleKnown =
+    Boolean(calendar?.selectedDate) && (calendar?.config.weekendDays.length ?? 0) > 0;
+  const weekendSelectionAllowed =
+    !weekendRuleKnown ||
+    isWeekendForDepartment(calendar!.selectedDate, calendar!.config.weekendDays);
+
   useEffect(() => {
     if (department === 'Construction') {
       handleStandarChange('standard');
@@ -115,17 +124,24 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
       dispatch(Add_notes_to_cases_without_projects({ employee_id: employee.employee_id, notes: initialNotes }));
       dispatch(setAttendanceNotes({ employee_id: employee.employee_id, notes: initialNotes }));
       const n = initialNotes.toLowerCase();
-      setWeekendSelected(n.includes('weekend'));
+      // A Weekend marker is only re-seeded when the day really is a weekend for
+      // this department. Otherwise a stale marker silently re-checks the box and
+      // gets written straight back on a working day.
+      const hasWeekendMarker = /(?:^|\n)\s*(?:attendance type:\s*)?weekend\s*(?=\n|$)/i.test(
+        initialNotes
+      );
+      const weekendAllowed = weekendSelectionAllowed;
+      setWeekendSelected(hasWeekendMarker && weekendAllowed);
       setHolidaySelected(n.includes('holiday'));
       setHalfDayAMSelected(n.includes('half day am'));
       setHalfDayPMSelected(n.includes('half day pm'));
       // Keep Redux status_employee in sync so re-submission preserves the type
       if (n.includes('half day am')) dispatch(setEmployeesStatus({ status: 'Half Day AM', employee_id: employee.employee_id }));
       else if (n.includes('half day pm')) dispatch(setEmployeesStatus({ status: 'Half Day PM', employee_id: employee.employee_id }));
-      else if (n.includes('weekend')) dispatch(setEmployeesStatus({ status: 'Weekend', employee_id: employee.employee_id }));
+      else if (hasWeekendMarker && weekendAllowed) dispatch(setEmployeesStatus({ status: 'Weekend', employee_id: employee.employee_id }));
       else if (n.includes('holiday')) dispatch(setEmployeesStatus({ status: 'Holiday-Work', employee_id: employee.employee_id }));
     }
-  }, [initialStatus, initialNotes, employee.employee_id, dispatch]);
+  }, [initialStatus, initialNotes, employee.employee_id, dispatch, weekendSelectionAllowed]);
 
 
 
@@ -149,6 +165,7 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
     const clearAll = () => { setWeekendSelected(false); setHolidaySelected(false); setHalfDayAMSelected(false); setHalfDayPMSelected(false); };
     if (fromDropdown) {
       if (select_status === 'Weekend') {
+        if (!weekendSelectionAllowed) return;
         clearAll(); setWeekendSelected(true);
         setAttendance('Present');
         applyAttendanceTypeToRedux(true, false, false, false);
@@ -175,6 +192,7 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
       return;
     }
     if (select_status === 'Weekend') {
+      if (!weekendSelectionAllowed) return;
       const next = !weekendSelected;
       clearAll(); setWeekendSelected(next);
       if (!next) setAttendance(undefined);
@@ -681,12 +699,17 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
             <div className="flex flex-wrap gap-2 justify-center">
               <button
                 type="button"
-                disabled={disabled}
+                disabled={disabled || !weekendSelectionAllowed}
+                title={
+                  !weekendSelectionAllowed && calendar
+                    ? `Weekend is ${formatWeekendDaysSummary(calendar.config.weekendDays)} for this department`
+                    : undefined
+                }
                 onClick={() => handleDropDownAttendance('Weekend')}
                 aria-pressed={weekendSelected}
                 className={`min-h-[40px] px-3 py-2 rounded-lg text-sm font-medium transition touch-manipulation bg-blue-600 text-white ${
                   weekendSelected ? selectedRing : 'opacity-60 hover:opacity-80'
-                }`}
+                } ${!weekendSelectionAllowed ? 'cursor-not-allowed' : ''}`}
               >
                 <span className="inline-flex items-center gap-1.5">
                   {weekendSelected && <span className="text-white drop-shadow-sm" aria-hidden>✓</span>}
@@ -744,7 +767,7 @@ const EmployeeCard: React.FC<EmployeeCardProps> = ({ employee, hideModeToggle = 
             >
               <option value="undefined">Status of attend</option>
               <option value="Present">Present</option>
-              <option value="Weekend">Weekend</option>
+              <option value="Weekend" disabled={!weekendSelectionAllowed}>Weekend</option>
               <option value="Holiday-Work">holiday</option>
               <option value="Half Day AM">Half Day AM (7:30–12:00)</option>
               <option value="Half Day PM">Half Day PM (13:00–16:30)</option>

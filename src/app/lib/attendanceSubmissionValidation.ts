@@ -12,6 +12,8 @@
  * up later as `Hrs Δ` in the salary report.
  */
 
+import { formatWeekendDaysSummary, isWeekendForDepartment } from './overtimeCalendar';
+
 /** Expected regular (non-overtime) hours per attendance kind. */
 export const EXPECTED_REGULAR_HOURS = {
   present: 8,
@@ -40,6 +42,7 @@ export type AttendanceIssueCode =
   | 'hours_not_standard'
   | 'over_8_no_ot'
   | 'weekend_no_hours'
+  | 'weekend_on_workday'
   | 'ot_without_hours'
   | 'overtime_on_leave'
   | 'no_absence_reason';
@@ -88,6 +91,30 @@ export function absenceReasonFromNotes(notes: string | null | undefined): string
     if (text.includes(reason)) return reason;
   }
   return '';
+}
+
+/**
+ * True when a single notes line is just the Weekend attendance marker —
+ * either the bare word or the `Attendance type: Weekend` form.
+ * Line-scoped on purpose so real prose such as "Worked weekend" is not matched.
+ */
+export function isWeekendMarkerLine(line: string | null | undefined): boolean {
+  const t = (line ?? '').trim();
+  return /^(?:attendance\s+type:\s*)?weekend$/i.test(t);
+}
+
+/**
+ * Removes the Weekend marker lines from notes without touching any other text.
+ * Used for display/backfill when a record's date is NOT a weekend day for its
+ * department, so the marker can never contradict a `Present` day.
+ */
+export function stripWeekendMarker(notes: string | null | undefined): string | null {
+  if (!notes) return null;
+  const kept = notes
+    .split(/\r?\n/)
+    .filter((line) => !isWeekendMarkerLine(line));
+  const out = kept.join('\n').trim();
+  return out || null;
 }
 
 /** Maps a submit row (status + attendance type + notes) to a shared kind. */
@@ -205,6 +232,17 @@ export function attendanceKindLabel(kind: AttendanceKind): string {
 function formatHours(hours: number): string {
   return Number.isInteger(hours) ? `${hours}h` : `${hours.toFixed(1)}h`;
 }
+
+/** e.g. "Fri 2026-11-20" — the weekday makes the weekend rule obvious to the user. */
+function formatDateWithWeekday(dateStr: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dow = new Date(y, m - 1, d).getDay();
+  const short = WEEKDAY_SHORT[dow] ?? '';
+  return short ? `${short} ${dateStr}` : dateStr;
+}
+
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 /**
  * Core rules. Returns every issue for one employee-day.
@@ -343,12 +381,19 @@ export interface AttendanceSubmissionRow {
 /**
  * Validates a whole day's roster before submit.
  * `checkHours: false` is used for departments that do not collect hours (Al Saqiya).
+ *
+ * `date` + `weekendDays` enable the weekend-day check: a Weekend marker is only
+ * valid on a day the department actually configured as a weekend. Omit them to
+ * skip that rule (both callers pass them).
  */
 export function validateAttendanceSubmission(
   rows: AttendanceSubmissionRow[],
-  options: { checkHours?: boolean } = {}
+  options: { checkHours?: boolean; date?: string; weekendDays?: number[] } = {}
 ): AttendanceValidationIssue[] {
   const checkHours = options.checkHours !== false;
+  const date = (options.date ?? '').trim();
+  const weekendDays = options.weekendDays ?? [];
+  const canCheckWeekend = Boolean(date) && weekendDays.length > 0;
   const issues: AttendanceValidationIssue[] = [];
 
   for (const row of rows) {
@@ -357,6 +402,24 @@ export function validateAttendanceSubmission(
       attendanceType: row.attendance_type,
       notes: row.notes,
     });
+
+    // A Weekend marker on a working day is wrong for every department, so it is
+    // enforced before the hours gate (Al Saqiya skips hours but still has a weekend).
+    if (canCheckWeekend && kind === 'weekend' && !isWeekendForDepartment(date, weekendDays)) {
+      issues.push({
+        employee_id: row.employee_id,
+        employee_name: row.employee_name,
+        code: 'weekend_on_workday',
+        severity: 'error',
+        message: `Weekend marked on ${formatDateWithWeekday(date)}, but this department's weekend is ${formatWeekendDaysSummary(
+          weekendDays
+        )}.`,
+        date,
+        hours: row.hours,
+        overtime_hours: row.overtime_hours,
+      });
+      continue;
+    }
 
     // Absence reason is enforced for every department.
     if (kind === 'absent-no-reason') {

@@ -574,6 +574,12 @@ export async function POST(request: Request) {
       const overrideReasonRaw = body?.validation_override_reason;
       const overrideReason =
         typeof overrideReasonRaw === 'string' ? overrideReasonRaw.trim() : '';
+      // Weekend markers are only valid on this department's configured weekend days.
+      const simplifiedCalendar = await getDepartmentCalendarConfig(
+        supabase,
+        department,
+        targetDate
+      );
       const simplifiedRows: AttendanceSubmissionRow[] = payload.entries.map((entry) => ({
         employee_id: entry.employee_id,
         employee_name: entry.employee_id,
@@ -585,7 +591,11 @@ export async function POST(request: Request) {
       }));
       const simplifiedIssues = await withEmployeeNames(
         supabase,
-        validateAttendanceSubmission(simplifiedRows, { checkHours: false })
+        validateAttendanceSubmission(simplifiedRows, {
+          checkHours: false,
+          date: targetDate,
+          weekendDays: simplifiedCalendar.weekendDays,
+        })
       );
       if (simplifiedIssues.length > 0 && !overrideReason) {
         return NextResponse.json(
@@ -795,7 +805,11 @@ export async function POST(request: Request) {
         };
       }
     );
-    const validationIssues = validateAttendanceSubmission(validationRows, { checkHours: true });
+    const validationIssues = validateAttendanceSubmission(validationRows, {
+      checkHours: true,
+      date: targetDate,
+      weekendDays: calendarConfig.weekendDays,
+    });
     if (validationIssues.length > 0 && !overrideReason) {
       return NextResponse.json(
         {

@@ -11,6 +11,7 @@ import {
   type AttendanceSubmissionRow,
   type AttendanceValidationIssue,
 } from '@/app/lib/attendanceSubmissionValidation';
+import { useOptionalOvertimeCalendarContext } from '@/app/context/OvertimeCalendarContext';
 
 export interface HomeSubmitState {
   employeeList: HomeEmployee[];
@@ -39,6 +40,7 @@ function sumPositive(values: unknown[]): number {
 }
 
 export function useHomeSubmit(state: HomeSubmitState) {
+  const calendar = useOptionalOvertimeCalendarContext();
   const [confirmModal, setConfirmModal] = useState<'idle' | 'open' | 'issues' | 'submitting'>('idle');
   const [reportModal, setReportModal] = useState(false);
   const [reportData, setReportData] = useState<ReportData | null>(null);
@@ -99,7 +101,11 @@ export function useHomeSubmit(state: HomeSubmitState) {
     }
 
     const { rows, checkHours } = buildValidationRows();
-    const issues = validateAttendanceSubmission(rows, { checkHours });
+    const issues = validateAttendanceSubmission(rows, {
+      checkHours,
+      date: state.selectedDate,
+      weekendDays: calendar?.config.weekendDays ?? [],
+    });
 
     if (issues.length > 0) {
       setValidationIssues(issues);
