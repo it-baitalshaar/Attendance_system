@@ -39,8 +39,11 @@ export interface EmployeeVacation {
   employee_id: string;
   /** YYYY-MM-DD */
   from_date: string;
-  /** YYYY-MM-DD, inclusive */
-  to_date: string;
+  /**
+   * YYYY-MM-DD, inclusive. NULL = open-ended: no known return date; the report
+   * auto-closes the period the day before the next submitted attendance.
+   */
+  to_date: string | null;
   note?: string | null;
   created_at?: string;
 }

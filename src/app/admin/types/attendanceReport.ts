@@ -10,6 +10,11 @@ export interface AttendanceReportEmployee {
   salary?: number | null;
   /** YYYY-MM-DD. Expected attendance starts on this date; earlier days are not gaps. */
   joining_date?: string | null;
+  /**
+   * `active` / `inactive`. Inactive employees are not expected to attend after
+   * their last recorded day (behind the report's hide toggle).
+   */
+  status?: string | null;
 }
 
 /**

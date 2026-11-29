@@ -11,6 +11,7 @@ import { dateOnly, isLeaveStatusCode, statusToCode } from '../types/attendanceRe
 import { resolveProjectDisplayName } from '@/lib/projectDisplayName';
 import { bucketOvertimeHours } from './payrollCalculation';
 import { maxRegularHoursForStatus } from '@/app/lib/employeeRegularHours';
+import { clampVacationRange } from '@/app/lib/attendanceReportVacation';
 import {
   assignSickLeaveTiers,
   summarizeEmployeeSickLeave,
@@ -47,7 +48,8 @@ export interface RawAttendanceProjectRow {
 /** Approved vacation period (`employee_vacations`), dates inclusive. */
 export interface VacationRangeInput {
   from_date: string;
-  to_date: string;
+  /** NULL = open-ended (return date unknown) — auto-closed before the next real attendance. */
+  to_date: string | null;
   note?: string | null;
 }
 
@@ -76,6 +78,8 @@ export interface RawEmployeeRow {
   overtime_enabled?: boolean | null;
   /** YYYY-MM-DD; days before this date are not expected attendance. */
   joining_date?: string | null;
+  /** `active` / `inactive`. Inactive employees are not expected after their last recorded day. */
+  status?: string | null;
 }
 
 export interface BuildReportInput {
@@ -380,16 +384,22 @@ export function buildAttendanceReport(
     // Approved vacation periods: a day inside a period with no Attendance row is
     // still a vacation day, not a gap. Added as a V day so it counts in VACATION
     // and is never listed as "no attendance record".
+    // Open-ended ranges (to_date null) auto-close the day before the next real
+    // attendance, so a returned employee is not on vacation forever.
     const vacationRanges = vacationsByEmployee.get(empId) ?? [];
     if (vacationRanges.length > 0 && periodFrom && periodTo) {
       const recordedDates = new Set(days.map((d) => d.date));
       for (const range of vacationRanges) {
-        // Clamp the period to the report window.
-        const start = range.from_date > periodFrom ? range.from_date : periodFrom;
-        const end = range.to_date < periodTo ? range.to_date : periodTo;
-        if (!start || !end || start > end) continue;
+        const clamped = clampVacationRange({
+          fromDate: range.from_date,
+          toDate: range.to_date,
+          periodFrom,
+          periodTo,
+          recordedDays: days,
+        });
+        if (!clamped) continue;
 
-        for (const date of eachIsoDayInclusive(start, end)) {
+        for (const date of eachIsoDayInclusive(clamped.start, clamped.end)) {
           if (recordedDates.has(date)) continue;
           recordedDates.add(date);
           const rangeNote = (range.note ?? '').trim();
@@ -422,6 +432,7 @@ export function buildAttendanceReport(
         department: emp?.department ?? '—',
         salary: emp?.salary ?? null,
         joining_date: emp?.joining_date ?? null,
+        status: emp?.status ?? null,
       },
       days,
       sickLeave:

@@ -133,7 +133,7 @@ export async function fetchSalaryReportForApi(
   });
   const { data: empData, error: empErr } = await supabase
     .from('Employee')
-    .select('employee_id, name, department, salary')
+    .select('employee_id, name, department, salary, status')
     .in('employee_id', employeeIds);
 
   if (empErr) {
@@ -160,6 +160,7 @@ export async function fetchSalaryReportForApi(
     name: (e.name as string) ?? 'Unknown',
     department: resolveDept(e.employee_id as string, from) || ((e.department as string) ?? null),
     salary: e.salary as number | null | undefined,
+    status: (e.status as string | null | undefined) ?? null,
   })) as RawEmployeeRow[];
 
   const report = buildSalaryReport({

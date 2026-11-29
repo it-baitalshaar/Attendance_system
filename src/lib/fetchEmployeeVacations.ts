@@ -6,6 +6,10 @@
  * that has no Attendance row as a V (Vacation) day, so it is counted as vacation
  * and never reported as "no attendance record".
  *
+ * `to_date` may be NULL: an open-ended period (no known return date). The report
+ * runs it to the end of the period and auto-closes it before the next real
+ * attendance — see `src/app/lib/attendanceReportVacation.ts`.
+ *
  * Errors are non-fatal (empty map) — the report still renders when the
  * `employee_vacations` migration has not been applied yet.
  */
@@ -16,12 +20,14 @@ const EMPLOYEE_BATCH = 100;
 
 export interface VacationRange {
   from_date: string;
-  to_date: string;
+  /** NULL = open-ended (return date unknown). */
+  to_date: string | null;
   note?: string | null;
 }
 
-function toDateOnly(value: unknown): string {
-  return String(value ?? '').trim().slice(0, 10);
+function toDateOnly(value: unknown): string | null {
+  const text = String(value ?? '').trim().slice(0, 10);
+  return text === '' ? null : text;
 }
 
 export async function fetchEmployeeVacationsForReport(
@@ -37,13 +43,15 @@ export async function fetchEmployeeVacationsForReport(
     for (let i = 0; i < employeeIds.length; i += EMPLOYEE_BATCH) {
       const batch = employeeIds.slice(i, i + EMPLOYEE_BATCH);
 
-      // Overlap test: a range counts when it starts on/before `to` and ends on/after `from`.
+      // Overlap test: the range starts on/before `to` AND (ends on/after `from`
+      // OR is open-ended). `to_date.is.null` must be explicit — a plain
+      // `.gte('to_date', from)` would silently drop every open-ended row.
       const { data, error } = await supabase
         .from('employee_vacations')
         .select('employee_id, from_date, to_date, note')
         .in('employee_id', batch)
         .lte('from_date', to)
-        .gte('to_date', from);
+        .or(`to_date.gte.${from},to_date.is.null`);
 
       if (error) {
         console.warn('[fetchEmployeeVacationsForReport] query failed (non-fatal):', error.message);
@@ -58,11 +66,14 @@ export async function fetchEmployeeVacationsForReport(
       }[]) {
         const employeeId = String(row.employee_id ?? '');
         const rangeFrom = toDateOnly(row.from_date);
-        const rangeTo = toDateOnly(row.to_date);
-        if (!employeeId || !rangeFrom || !rangeTo) continue;
+        if (!employeeId || !rangeFrom) continue;
 
         const list = out.get(employeeId) ?? [];
-        list.push({ from_date: rangeFrom, to_date: rangeTo, note: row.note ?? null });
+        list.push({
+          from_date: rangeFrom,
+          to_date: toDateOnly(row.to_date),
+          note: row.note ?? null,
+        });
         out.set(employeeId, list);
       }
     }

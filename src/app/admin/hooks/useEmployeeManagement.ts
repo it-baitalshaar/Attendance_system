@@ -13,6 +13,7 @@ import {
   addEmployeeVacationService,
   deleteEmployeeVacationService,
   fetchEmployeeVacationsService,
+  updateEmployeeVacationToDateService,
 } from '../services/employeeVacationService';
 import {
   EmployeeIdPrefix,
@@ -149,24 +150,27 @@ export function useEmployeeManagement() {
   }, [manageEmployeeId, loadEmployeeVacations]);
 
   const handleAddVacation = useCallback(
-    async (payload: { from_date: string; to_date: string; note?: string }) => {
+    async (payload: { from_date: string; to_date?: string | null; note?: string }) => {
       if (!manageEmployeeId) return;
       setVacationSaving(true);
       setVacationMessage('');
+      const to = payload.to_date ? payload.to_date : null;
       try {
         await addEmployeeVacationService({
           employee_id: manageEmployeeId,
           from_date: payload.from_date,
-          to_date: payload.to_date,
+          to_date: to,
           note: payload.note ?? null,
         });
-        setVacationMessage('Vacation period added.');
+        setVacationMessage(
+          to ? 'Vacation period added.' : 'Open-ended vacation added — ends on the first day back.'
+        );
         await loadEmployeeVacations(manageEmployeeId);
         try {
           await addEmployeeHistoryService(
             manageEmployeeId,
             'vacation_added',
-            `${payload.from_date} -> ${payload.to_date}${payload.note ? ` (${payload.note})` : ''}`
+            `${payload.from_date} -> ${to ?? 'open-ended'}${payload.note ? ` (${payload.note})` : ''}`
           );
         } catch {
           // History is best-effort; the vacation itself is saved.
@@ -175,6 +179,38 @@ export function useEmployeeManagement() {
         console.error('Error adding vacation:', error);
         setVacationMessage(
           error instanceof Error ? error.message : 'Failed to add vacation period.'
+        );
+      } finally {
+        setVacationSaving(false);
+      }
+    },
+    [manageEmployeeId, loadEmployeeVacations]
+  );
+
+  /** Close an open-ended period once the return date is known. */
+  const handleSetVacationReturnDate = useCallback(
+    async (id: string, toDate: string) => {
+      setVacationSaving(true);
+      setVacationMessage('');
+      try {
+        await updateEmployeeVacationToDateService(id, toDate);
+        setVacationMessage('Return date saved.');
+        if (manageEmployeeId) await loadEmployeeVacations(manageEmployeeId);
+        try {
+          if (manageEmployeeId) {
+            await addEmployeeHistoryService(
+              manageEmployeeId,
+              'vacation_closed',
+              `Return date: ${toDate}`
+            );
+          }
+        } catch {
+          // History is best-effort; the vacation itself is saved.
+        }
+      } catch (error) {
+        console.error('Error setting return date:', error);
+        setVacationMessage(
+          error instanceof Error ? error.message : 'Failed to set the return date.'
         );
       } finally {
         setVacationSaving(false);
@@ -410,6 +446,7 @@ export function useEmployeeManagement() {
     vacationSaving,
     handleAddVacation,
     handleDeleteVacation,
+    handleSetVacationReturnDate,
   };
 }
 

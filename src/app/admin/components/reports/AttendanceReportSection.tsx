@@ -22,7 +22,9 @@ import {
 } from '@/app/lib/attendanceReportTemplate';
 import {
   missingDatesInWindow,
+  readRememberedHideInactiveTail,
   readRememberedHidePreJoin,
+  rememberHideInactiveTail,
   rememberHidePreJoin,
   resolveExpectedWindow,
 } from '@/app/lib/attendanceReportPreJoin';
@@ -91,6 +93,17 @@ const ABSENT_CODES = new Set(['AWO', 'SL', 'A']);
 
 function getMeta(code: string) {
   return STATUS_META[code] ?? { label: code, color: 'text-gray-600', bg: 'bg-gray-50', dot: 'bg-gray-400' };
+}
+
+/** Latest recorded day (YYYY-MM-DD) for an employee, or null when there are no rows. */
+function lastRecordedDay(days: AttendanceReportDay[]): string | null {
+  let max: string | null = null;
+  for (const d of days) {
+    const date = String(d.date ?? '').slice(0, 10);
+    if (!date) continue;
+    if (max === null || date > max) max = date;
+  }
+  return max;
 }
 
 function computeSummary(days: AttendanceReportDay[]) {
@@ -162,6 +175,13 @@ export function AttendanceReportSection() {
    * default ON — a pre-joining day is never a payroll absence.
    */
   const [hidePreJoin, setHidePreJoin] = useState<boolean>(() => readRememberedHidePreJoin(ALL));
+  /**
+   * Hide days after an inactive employee's last recorded day. Remembered per
+   * department, default ON — an inactive employee can no longer be submitted.
+   */
+  const [hideInactiveTail, setHideInactiveTail] = useState<boolean>(() =>
+    readRememberedHideInactiveTail(ALL)
+  );
   /** Empty = all employees; otherwise only the checked IDs. */
   const [selectedEmployeeIds, setSelectedEmployeeIds] = useState<string[]>([]);
   const [employeePickerOpen, setEmployeePickerOpen] = useState(false);
@@ -188,11 +208,17 @@ export function AttendanceReportSection() {
   useEffect(() => {
     setTemplate(resolveTemplateForDepartment(department === ALL ? null : department));
     setHidePreJoin(readRememberedHidePreJoin(department === ALL ? null : department));
+    setHideInactiveTail(readRememberedHideInactiveTail(department === ALL ? null : department));
   }, [department]);
 
   const handleHidePreJoinChange = (value: boolean) => {
     setHidePreJoin(value);
     rememberHidePreJoin(department === ALL ? null : department, value);
+  };
+
+  const handleHideInactiveTailChange = (value: boolean) => {
+    setHideInactiveTail(value);
+    rememberHideInactiveTail(department === ALL ? null : department, value);
   };
 
   const handleTemplateChange = (value: AttendanceReportTemplate) => {
@@ -401,6 +427,9 @@ export function AttendanceReportSection() {
       calTo: summaryCalTo,
       joiningDate: emp.employee.joining_date,
       hidePreJoin,
+      status: emp.employee.status,
+      lastRecordedDate: lastRecordedDay(emp.days),
+      hideInactiveTail,
     });
     const missingDays = missingDatesInWindow(emp.days, expectedWindow).length;
     return {
@@ -511,6 +540,10 @@ export function AttendanceReportSection() {
   );
   /** The pre-join toggle only makes sense when at least one loaded employee has a joining date. */
   const hasJoiningDates = localReport.some((emp) => !!emp.employee.joining_date);
+  /** The inactive-tail toggle only makes sense when an inactive employee is loaded. */
+  const hasInactiveEmployees = localReport.some(
+    (emp) => String(emp.employee.status ?? '').trim().toLowerCase() === 'inactive'
+  );
   // Never filter while editing — a card would vanish as soon as its last issue is fixed.
   const renderedReport = onlyIssues && !editMode
     ? localReport.filter((emp) => (issuesByEmployee.get(emp.employee.id)?.length ?? 0) > 0)
@@ -838,6 +871,27 @@ export function AttendanceReportSection() {
                 </span>
               </div>
             )}
+            {hasInactiveEmployees && (
+              <div className="mt-2 pt-2 border-t border-gray-200">
+                <label className="inline-flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={hideInactiveTail}
+                    onChange={(e) => handleHideInactiveTailChange(e.target.checked)}
+                    className="h-4 w-4 rounded border-gray-300"
+                  />
+                  <span>
+                    Hide days after an inactive employee&apos;s last recorded day
+                    <span className="text-xs text-gray-400">
+                      {' '}— an inactive employee is no longer submitted
+                    </span>
+                  </span>
+                </label>
+                <span className="ml-2 text-xs text-gray-400">
+                  Remembered per department. {hideInactiveTail ? 'On' : 'Off'}.
+                </span>
+              </div>
+            )}
           </div>
 
           {!filtersLoading && (
@@ -1103,10 +1157,14 @@ export function AttendanceReportSection() {
             calTo,
             joiningDate: empReport.employee.joining_date,
             hidePreJoin,
+            status: empReport.employee.status,
+            lastRecordedDate: lastRecordedDay(empReport.days),
+            hideInactiveTail,
           });
           const calendarDays = expectedWindow.days || recordedDays;
           const missingDates = missingDatesInWindow(empReport.days, expectedWindow);
           const preJoinDates = expectedWindow.preJoinDates;
+          const inactiveDates = expectedWindow.inactiveDates;
           const joiningDateLabel = empReport.employee.joining_date
             ? formatDateShort(String(empReport.employee.joining_date).slice(0, 10))
             : '';
@@ -1308,7 +1366,7 @@ export function AttendanceReportSection() {
               </div>
 
               {/* ── Data-quality banner: missing days + incomplete hours (merged) ── */}
-              {(missingDates.length > 0 || openIssues.length > 0 || explainedIssues.length > 0 || preJoinDates.length > 0) && (() => {
+              {(missingDates.length > 0 || openIssues.length > 0 || explainedIssues.length > 0 || preJoinDates.length > 0 || inactiveDates.length > 0) && (() => {
                 const rows = [
                   ...missingDates.map((d) => ({
                     key: `missing-${d}`,
@@ -1340,6 +1398,15 @@ export function AttendanceReportSection() {
                         preJoinDates[preJoinDates.length - 1]
                       )}) not counted`
                     : '';
+                // Days after an inactive employee's last recorded day are not expected.
+                const inactiveLine =
+                  inactiveDates.length > 0
+                    ? `Inactive — ${inactiveDates.length} later day${
+                        inactiveDates.length !== 1 ? 's' : ''
+                      } (${formatDateShort(inactiveDates[0])} – ${formatDateShort(
+                        inactiveDates[inactiveDates.length - 1]
+                      )}) not counted`
+                    : '';
 
                 return (
                   <div
@@ -1357,7 +1424,7 @@ export function AttendanceReportSection() {
                         </span>
                       ) : (
                         <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide shrink-0">
-                          Before joining date
+                          {preJoinDates.length > 0 ? 'Before joining date' : 'Not expected'}
                         </span>
                       )}
                       {openCount === 0 && explainedIssues.length > 0 && (
@@ -1379,6 +1446,9 @@ export function AttendanceReportSection() {
                       )}
                       {preJoinLine && (
                         <li className="text-xs text-slate-500 italic">{preJoinLine}</li>
+                      )}
+                      {inactiveLine && (
+                        <li className="text-xs text-slate-500 italic">{inactiveLine}</li>
                       )}
                     </ul>
                   </div>

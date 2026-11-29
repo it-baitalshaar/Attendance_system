@@ -18,6 +18,11 @@ function toDateOnly(value: string): string {
   return String(value ?? '').trim().slice(0, 10);
 }
 
+function toNullableDateOnly(value: unknown): string | null {
+  const text = toDateOnly(String(value ?? ''));
+  return text === '' ? null : text;
+}
+
 export async function fetchEmployeeVacationsService(
   employeeId: string
 ): Promise<EmployeeVacation[]> {
@@ -41,7 +46,7 @@ export async function fetchEmployeeVacationsService(
   return ((data ?? []) as EmployeeVacation[]).map((v) => ({
     ...v,
     from_date: toDateOnly(v.from_date),
-    to_date: toDateOnly(v.to_date),
+    to_date: toNullableDateOnly(v.to_date),
   }));
 }
 
@@ -49,8 +54,8 @@ export interface AddEmployeeVacationPayload {
   employee_id: string;
   /** YYYY-MM-DD */
   from_date: string;
-  /** YYYY-MM-DD, inclusive */
-  to_date: string;
+  /** YYYY-MM-DD, inclusive. Omit / null when the return date is unknown. */
+  to_date?: string | null;
   note?: string | null;
 }
 
@@ -58,11 +63,11 @@ export async function addEmployeeVacationService(
   payload: AddEmployeeVacationPayload
 ): Promise<void> {
   const from = toDateOnly(payload.from_date);
-  const to = toDateOnly(payload.to_date);
-  if (!from || !to) {
-    throw new Error('Vacation start and end dates are required.');
+  const to = toNullableDateOnly(payload.to_date);
+  if (!from) {
+    throw new Error('Vacation start date is required.');
   }
-  if (to < from) {
+  if (to && to < from) {
     throw new Error('Vacation end date must be on or after the start date.');
   }
 
@@ -78,6 +83,23 @@ export async function addEmployeeVacationService(
     },
   ]);
 
+  if (error) {
+    throw error;
+  }
+}
+
+/** Closes an open-ended period (or corrects a known return date). */
+export async function updateEmployeeVacationToDateService(
+  id: string,
+  toDate: string
+): Promise<void> {
+  const to = toDateOnly(toDate);
+  if (!to) {
+    throw new Error('Return date is required.');
+  }
+
+  const supabase = createSupabbaseFrontendClient();
+  const { error } = await supabase.from(TABLE).update({ to_date: to }).eq('id', id);
   if (error) {
     throw error;
   }

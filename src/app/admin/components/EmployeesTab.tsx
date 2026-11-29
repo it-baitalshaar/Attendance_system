@@ -42,8 +42,9 @@ interface EmployeesTabProps {
   vacationLoading: boolean;
   vacationMessage: string;
   vacationSaving: boolean;
-  onAddVacation: (payload: { from_date: string; to_date: string; note?: string }) => Promise<void>;
+  onAddVacation: (payload: { from_date: string; to_date?: string | null; note?: string }) => Promise<void>;
   onDeleteVacation: (id: string) => Promise<void>;
+  onSetVacationReturnDate: (id: string, toDate: string) => Promise<void>;
 }
 
 export function EmployeesTab({
@@ -72,6 +73,7 @@ export function EmployeesTab({
   vacationSaving,
   onAddVacation,
   onDeleteVacation,
+  onSetVacationReturnDate,
 }: EmployeesTabProps) {
   const {
     filteredEmployees,
@@ -394,6 +396,7 @@ export function EmployeesTab({
           vacationSaving={vacationSaving}
           onAddVacation={onAddVacation}
           onDeleteVacation={onDeleteVacation}
+          onSetVacationReturnDate={onSetVacationReturnDate}
         />
       )}
     </>

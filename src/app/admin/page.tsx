@@ -78,6 +78,7 @@ function AdminPageContent() {
     vacationSaving,
     handleAddVacation,
     handleDeleteVacation,
+    handleSetVacationReturnDate,
   } = useEmployeeManagement();
 
   const {
@@ -199,6 +200,7 @@ function AdminPageContent() {
           vacationSaving={vacationSaving}
           onAddVacation={handleAddVacation}
           onDeleteVacation={handleDeleteVacation}
+          onSetVacationReturnDate={handleSetVacationReturnDate}
         />
       )}
 

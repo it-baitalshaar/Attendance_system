@@ -25,8 +25,9 @@ export interface ManageEmployeePanelProps {
   vacationLoading: boolean;
   vacationMessage: string;
   vacationSaving: boolean;
-  onAddVacation: (payload: { from_date: string; to_date: string; note?: string }) => Promise<void>;
+  onAddVacation: (payload: { from_date: string; to_date?: string | null; note?: string }) => Promise<void>;
   onDeleteVacation: (id: string) => Promise<void>;
+  onSetVacationReturnDate: (id: string, toDate: string) => Promise<void>;
 }
 
 export function ManageEmployeePanel({
@@ -44,6 +45,7 @@ export function ManageEmployeePanel({
   vacationSaving,
   onAddVacation,
   onDeleteVacation,
+  onSetVacationReturnDate,
 }: ManageEmployeePanelProps) {
   const [name, setName] = useState(employee.name);
   const [position, setPosition] = useState(employee.position);
@@ -63,6 +65,8 @@ export function ManageEmployeePanel({
   const [vacationTo, setVacationTo] = useState('');
   const [vacationNote, setVacationNote] = useState('');
   const [vacationError, setVacationError] = useState('');
+  /** Draft return dates for open-ended periods, keyed by vacation id. */
+  const [returnDateDrafts, setReturnDateDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
     setName(employee.name);
@@ -121,22 +125,33 @@ export function ManageEmployeePanel({
 
   const handleAddVacationClick = () => {
     setVacationError('');
-    if (!vacationFrom || !vacationTo) {
-      setVacationError('Select both a start and an end date.');
+    if (!vacationFrom) {
+      setVacationError('Select a start date.');
       return;
     }
-    if (vacationTo < vacationFrom) {
+    if (vacationTo && vacationTo < vacationFrom) {
       setVacationError('End date must be on or after the start date.');
       return;
     }
     onAddVacation({
       from_date: vacationFrom,
-      to_date: vacationTo,
+      to_date: vacationTo || null,
       note: vacationNote.trim() || undefined,
     });
     setVacationFrom('');
     setVacationTo('');
     setVacationNote('');
+  };
+
+  const handleSetReturnDateClick = (id: string) => {
+    const value = returnDateDrafts[id] ?? '';
+    if (!value) return;
+    onSetVacationReturnDate(id, value);
+    setReturnDateDrafts((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
   };
 
   return (
@@ -285,8 +300,9 @@ export function ManageEmployeePanel({
             <h3 className="text-lg font-medium mb-1">Vacation periods</h3>
             <p className="text-xs text-gray-500 mb-2">
               Days inside a vacation period are counted as Vacation (V) in the Attendance Report —
-              they are never listed as &ldquo;no attendance record&rdquo;. Use this when someone
-              stops being submitted mid-month because they are on leave.
+              they are never listed as &ldquo;no attendance record&rdquo;. Leave <strong>To</strong> empty
+              when the return date is unknown: the period stays open-ended and ends automatically the
+              day before the first day submitted again.
             </p>
 
             {vacationLoading ? (
@@ -295,29 +311,58 @@ export function ManageEmployeePanel({
               <p className="text-gray-500 text-sm">No vacation periods recorded.</p>
             ) : (
               <ul className="border rounded divide-y max-h-40 overflow-y-auto mb-3">
-                {vacations.map((vacation) => (
-                  <li
-                    key={vacation.id}
-                    className="p-2 text-sm flex items-center justify-between gap-2"
-                  >
-                    <span>
-                      <span className="font-medium">
-                        {formatDay(vacation.from_date)} → {formatDay(vacation.to_date)}
-                      </span>
-                      {vacation.note && (
-                        <span className="text-gray-600"> — {vacation.note}</span>
+                {vacations.map((vacation) => {
+                  const openEnded = !vacation.to_date;
+                  return (
+                    <li key={vacation.id} className="p-2 text-sm">
+                      <div className="flex items-center justify-between gap-2">
+                        <span>
+                          <span className="font-medium">{formatDay(vacation.from_date)}</span>
+                          {openEnded ? (
+                            <span className="font-medium text-amber-600"> → open-ended</span>
+                          ) : (
+                            <span className="font-medium"> → {formatDay(vacation.to_date as string)}</span>
+                          )}
+                          {vacation.note && (
+                            <span className="text-gray-600"> — {vacation.note}</span>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteVacation(vacation.id)}
+                          disabled={vacationSaving}
+                          className="text-red-600 hover:text-red-800 text-xs font-medium disabled:opacity-50"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                      {openEnded && (
+                        <div className="mt-1 flex items-center gap-2">
+                          <input
+                            type="date"
+                            value={returnDateDrafts[vacation.id] ?? ''}
+                            onChange={(e) =>
+                              setReturnDateDrafts((prev) => ({
+                                ...prev,
+                                [vacation.id]: e.target.value,
+                              }))
+                            }
+                            className="p-1 border rounded text-xs"
+                            aria-label="Return date"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleSetReturnDateClick(vacation.id)}
+                            disabled={vacationSaving || !returnDateDrafts[vacation.id]}
+                            className="text-emerald-700 hover:text-emerald-900 text-xs font-medium disabled:opacity-50"
+                          >
+                            Set return date
+                          </button>
+                        </div>
                       )}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteVacation(vacation.id)}
-                      disabled={vacationSaving}
-                      className="text-red-600 hover:text-red-800 text-xs font-medium disabled:opacity-50"
-                    >
-                      Remove
-                    </button>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
 
@@ -332,7 +377,9 @@ export function ManageEmployeePanel({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1 text-gray-600">To</label>
+                <label className="block text-xs font-medium mb-1 text-gray-600">
+                  To (optional)
+                </label>
                 <input
                   type="date"
                   value={vacationTo}

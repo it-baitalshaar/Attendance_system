@@ -104,12 +104,12 @@ export async function fetchAttendanceReportForApi(
     }>;
 
   let { data: empRows, error: empErr } = await empSelect(
-    'employee_id, name, department, salary, overtime_enabled, joining_date'
+    'employee_id, name, department, salary, overtime_enabled, joining_date, status'
   );
   // Joining-date migration not applied yet — fall back to the always-present columns.
   if (empErr && isUndefinedColumnError(empErr)) {
     ({ data: empRows, error: empErr } = await empSelect(
-      'employee_id, name, department, salary, overtime_enabled'
+      'employee_id, name, department, salary, overtime_enabled, status'
     ));
   }
   if (empErr) return { report: [], from, to, error: empErr.message };
@@ -136,6 +136,7 @@ export async function fetchAttendanceReportForApi(
     salary: e.salary as number | null | undefined,
     overtime_enabled: e.overtime_enabled as boolean | null | undefined,
     joining_date: (e.joining_date as string | null | undefined) ?? null,
+    status: (e.status as string | null | undefined) ?? null,
   })) as RawEmployeeRow[];
 
   const report = buildAttendanceReport({

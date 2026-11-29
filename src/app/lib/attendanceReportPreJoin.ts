@@ -44,7 +44,7 @@ export function inclusiveDayCount(from: string, to: string): number {
 export interface ExpectedWindow {
   /** First expected day — later of the period start and the joining date. */
   from: string;
-  /** Last expected day — the period end. */
+  /** Last expected day — the period end, unless an inactive employee's tail was hidden. */
   to: string;
   /** Inclusive length of the expected window. */
   days: number;
@@ -53,10 +53,21 @@ export interface ExpectedWindow {
    * is unknown, earlier than the period, or hiding is off.
    */
   preJoinDates: string[];
+  /**
+   * Period days after an inactive employee's last recorded day. Empty unless the
+   * hidden-tail rule applies (see `hideInactiveTail`).
+   */
+  inactiveDates: string[];
 }
 
 /**
  * Resolves the expected-attendance window for one employee.
+ *
+ * Two independent trims, applied in order:
+ * 1. Pre-joining — days before `joining_date` are not expected (`hidePreJoin`).
+ * 2. Inactive tail — when the employee is `inactive` and has a last recorded day,
+ *    nothing after that day is expected (`hideInactiveTail`). An inactive employee
+ *    can no longer be submitted, so the empty tail is a bookkeeping artefact.
  *
  * `hidePreJoin` false → the whole period is expected (original behaviour).
  * The joining day itself IS expected — only strictly earlier days are skipped.
@@ -66,8 +77,22 @@ export function resolveExpectedWindow(params: {
   calTo: string;
   joiningDate?: string | null;
   hidePreJoin: boolean;
+  /** `Employee.status` — `inactive` trims the tail after the last recorded day. */
+  status?: string | null;
+  /** Last day with a recorded attendance row in the period (YYYY-MM-DD). */
+  lastRecordedDate?: string | null;
+  /** Report toggle: hide days after an inactive employee's last recorded day. */
+  hideInactiveTail?: boolean;
 }): ExpectedWindow {
-  const { calFrom, calTo, joiningDate, hidePreJoin } = params;
+  const {
+    calFrom,
+    calTo,
+    joiningDate,
+    hidePreJoin,
+    status,
+    lastRecordedDate,
+    hideInactiveTail = true,
+  } = params;
   const periodFrom = String(calFrom ?? '').trim().slice(0, 10);
   const periodTo = String(calTo ?? '').trim().slice(0, 10);
 
@@ -76,33 +101,90 @@ export function resolveExpectedWindow(params: {
     to: periodTo,
     days: inclusiveDayCount(periodFrom, periodTo),
     preJoinDates: [],
+    inactiveDates: [],
   };
 
-  if (!hidePreJoin) return full;
+  let base: ExpectedWindow = full;
 
-  const joined = parseIso(joiningDate);
-  const start = parseIso(periodFrom);
-  const end = parseIso(periodTo);
-  if (!joined || !start || !end) return full;
-  // Nothing to hide when the employee was already on board at the period start.
-  if (joined.getTime() <= start.getTime()) return full;
-  // Period ends before the joining date: no expected days at all.
-  if (joined.getTime() > end.getTime()) {
-    return {
-      from: periodTo,
-      to: periodTo,
-      days: 0,
-      preJoinDates: eachIsoDay(start, end),
-    };
+  if (hidePreJoin) {
+    const joined = parseIso(joiningDate);
+    const start = parseIso(periodFrom);
+    const end = parseIso(periodTo);
+    if (joined && start && end) {
+      if (joined.getTime() > end.getTime()) {
+        // Period ends before the joining date: no expected days at all.
+        base = {
+          from: periodTo,
+          to: periodTo,
+          days: 0,
+          preJoinDates: eachIsoDay(start, end),
+          inactiveDates: [],
+        };
+      } else if (joined.getTime() > start.getTime()) {
+        base = {
+          from: toLocalIso(joined),
+          to: periodTo,
+          days: inclusiveDayCount(toLocalIso(joined), periodTo),
+          preJoinDates: eachIsoDay(start, new Date(joined.getTime() - 86400000)),
+          inactiveDates: [],
+        };
+      }
+    }
   }
 
-  const preJoinDates = eachIsoDay(start, new Date(joined.getTime() - 86400000));
+  return applyInactiveTail(base, {
+    periodFrom,
+    periodTo,
+    status,
+    lastRecordedDate,
+    hideInactiveTail,
+  });
+}
+
+/**
+ * Trims an expected window so an inactive employee is not expected after their
+ * last recorded day. No-op for active employees, unknown status, or no records.
+ */
+function applyInactiveTail(
+  window: ExpectedWindow,
+  params: {
+    periodFrom: string;
+    periodTo: string;
+    status?: string | null;
+    lastRecordedDate?: string | null;
+    hideInactiveTail: boolean;
+  }
+): ExpectedWindow {
+  const { periodFrom, periodTo, status, lastRecordedDate, hideInactiveTail } = params;
+
+  if (!hideInactiveTail) return window;
+  if (String(status ?? '').trim().toLowerCase() !== 'inactive') return window;
+
+  const last = parseIso(lastRecordedDate);
+  const start = parseIso(window.from);
+  const end = parseIso(window.to);
+  if (!last || !start || !end) return window;
+  // Already ends at or before the last recorded day — nothing to trim.
+  if (last.getTime() >= end.getTime()) return window;
+  // Last record predates the expected window: no expected days remain.
+  const newTo = toLocalIso(last);
+  const inactiveDates =
+    last.getTime() < start.getTime()
+      ? eachIsoDay(start, end)
+      : eachIsoDay(new Date(last.getTime() + 86400000), end);
+
   return {
-    from: toLocalIso(joined),
-    to: periodTo,
-    days: inclusiveDayCount(toLocalIso(joined), periodTo),
-    preJoinDates,
+    from: window.from,
+    to: hiddenEnd(newTo, window.from),
+    days: Math.max(0, inclusiveDayCount(window.from, newTo)),
+    preJoinDates: window.preJoinDates,
+    inactiveDates,
   };
+}
+
+/** When the trimmed end falls before the window start, collapse to a 0-day window. */
+function hiddenEnd(newTo: string, windowFrom: string): string {
+  return newTo < windowFrom ? windowFrom : newTo;
 }
 
 function eachIsoDay(from: Date, to: Date): string[] {
@@ -170,6 +252,42 @@ export function rememberHidePreJoin(
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(hidePreJoinStorageKey(department), String(hide));
+  } catch {
+    // Private mode / storage disabled — the in-memory selection still works.
+  }
+}
+
+// ── Inactive tail toggle (per department, same pattern) ──
+
+const HIDE_INACTIVE_STORAGE_PREFIX = 'attendanceReportHideInactiveTail';
+
+export function hideInactiveTailStorageKey(department: string | null | undefined): string {
+  return `${HIDE_INACTIVE_STORAGE_PREFIX}:${scopeKey(department)}`;
+}
+
+/**
+ * Remembered pick for a scope. Defaults to `true` (hide) — an inactive employee
+ * can no longer be submitted, so their empty tail is never a payroll absence.
+ */
+export function readRememberedHideInactiveTail(
+  department: string | null | undefined
+): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const raw = window.localStorage.getItem(hideInactiveTailStorageKey(department));
+    return raw === null ? true : raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+export function rememberHideInactiveTail(
+  department: string | null | undefined,
+  hide: boolean
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(hideInactiveTailStorageKey(department), String(hide));
   } catch {
     // Private mode / storage disabled — the in-memory selection still works.
   }
