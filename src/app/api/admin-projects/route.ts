@@ -15,6 +15,140 @@ function getAdminClient() {
   });
 }
 
+/**
+ * Attendance_projects.project_id -> projects.project_id is a plain FK with no
+ * ON UPDATE / ON DELETE CASCADE, so the child rows can only be moved to a key
+ * that already exists in `projects`. Rename therefore runs as
+ * insert-new-row -> move history -> delete-old-row, and every step undoes the
+ * ones before it on failure.
+ */
+async function moveAttendanceProjectId(
+  supabase: ReturnType<typeof getAdminClient>,
+  fromKeys: string[],
+  toId: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  for (const tableName of ['Attendance_projects', 'attendance_projects'] as const) {
+    let tableFound = true;
+
+    for (const fromKey of fromKeys) {
+      if (!fromKey || fromKey === toId) continue;
+
+      const { error } = await supabase
+        .from(tableName)
+        .update({ project_id: toId })
+        .eq('project_id', fromKey);
+
+      if (!error) continue;
+
+      // Ignore the alternate (legacy) table name; report real update failures.
+      if (/relation|does not exist|schema cache/i.test(error.message)) {
+        tableFound = false;
+        break;
+      }
+
+      return {
+        ok: false,
+        error: `Failed to update attendance history: ${error.message}`,
+      };
+    }
+
+    if (tableFound) return { ok: true };
+  }
+
+  return { ok: true };
+}
+
+async function renameProjectWithHistory(
+  supabase: ReturnType<typeof getAdminClient>,
+  args: {
+    fromId: string;
+    fromName: string;
+    toId: string;
+    department: string;
+    projectStatus: string;
+    createdAt?: string | null;
+  }
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  // 1. Create the new key first so Attendance_projects can satisfy its FK.
+  const { error: insertError } = await supabase.from('projects').insert({
+    project_id: args.toId,
+    project_name: args.toId,
+    department: args.department,
+    project_status: args.projectStatus,
+    overtime_rate: 0,
+    ...(args.createdAt ? { created_at: args.createdAt } : {}),
+  });
+
+  if (insertError) {
+    return {
+      ok: false,
+      error:
+        insertError.code === '23505'
+          ? `A project named "${args.toId}" already exists`
+          : insertError.message,
+    };
+  }
+
+  // 2. Move the attendance history onto the new key. Legacy rows may hold the
+  // old project name instead of the old project_id, so both are moved.
+  const moved = await moveAttendanceProjectId(
+    supabase,
+    [args.fromId, args.fromName],
+    args.toId
+  );
+  if (!moved.ok) {
+    await supabase.from('projects').delete().eq('project_id', args.toId);
+    return moved;
+  }
+
+  // 3. Drop the old project row.
+  const { error: deleteError } = await supabase
+    .from('projects')
+    .delete()
+    .eq('project_id', args.fromId);
+
+  if (deleteError) {
+    await moveAttendanceProjectId(
+      supabase,
+      [args.toId],
+      args.fromId
+    );
+    await supabase.from('projects').delete().eq('project_id', args.toId);
+    return {
+      ok: false,
+      error: `Failed to rename project: ${deleteError.message}`,
+    };
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Count attendance rows pointing at a project. Legacy rows may hold the project
+ * name rather than its id, so both keys are counted.
+ */
+async function countAttendanceRows(
+  supabase: ReturnType<typeof getAdminClient>,
+  projectId: string,
+  projectName?: string
+): Promise<number> {
+  const keys = Array.from(
+    new Set([projectId, projectName ?? ''].map((k) => k.trim()).filter(Boolean))
+  );
+
+  const { count, error } = await supabase
+    .from('Attendance_projects')
+    .select('id', { count: 'exact', head: true })
+    .in('project_id', keys);
+
+  if (error) {
+    if (/relation|does not exist|schema cache/i.test(error.message)) return 0;
+    throw new Error(error.message);
+  }
+
+  return count ?? 0;
+}
+
 async function ensureAdmin() {
   const cookieStore = cookies();
   const supabase = createServerClient(
@@ -180,7 +314,7 @@ export async function PATCH(request: NextRequest) {
 
     const { data: current, error: loadError } = await supabase
       .from('projects')
-      .select('project_id, project_name, department, project_status')
+      .select('project_id, project_name, department, project_status, created_at')
       .eq('project_id', project_id)
       .maybeSingle();
 
@@ -260,6 +394,34 @@ export async function PATCH(request: NextRequest) {
       });
     }
 
+    // A rename changes projects.project_id, which attendance history references
+    // through a non-cascading FK. Recreate the row under the new key instead of
+    // updating the primary key in place, otherwise Postgres raises 23503
+    // (Attendance_projects_project_id_fkey).
+    if (renamedTo && renamedTo !== project_id) {
+      const renameResult = await renameProjectWithHistory(supabase, {
+        fromId: project_id,
+        fromName: current.project_name,
+        toId: renamedTo,
+        department: payload.department ?? current.department,
+        projectStatus: payload.project_status ?? current.project_status,
+        createdAt: current.created_at,
+      });
+
+      if (!renameResult.ok) {
+        return NextResponse.json(
+          { error: renameResult.error },
+          { status: 400 }
+        );
+      }
+
+      return NextResponse.json({
+        ok: true,
+        project_id: renamedTo,
+        renamed: true,
+      });
+    }
+
     const { error } = await supabase
       .from('projects')
       .update(payload)
@@ -273,34 +435,91 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: message }, { status: 400 });
     }
 
-    // Cascade rename into attendance history (no FK CASCADE assumed).
-    if (renamedTo && renamedTo !== project_id) {
-      for (const tableName of ['Attendance_projects', 'attendance_projects'] as const) {
-        const { error: cascadeError } = await supabase
-          .from(tableName)
-          .update({ project_id: renamedTo })
-          .eq('project_id', project_id);
+    return NextResponse.json({
+      ok: true,
+      project_id,
+      renamed: false,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : 'Server error' },
+      { status: 500 }
+    );
+  }
+}
 
-        // Ignore missing alternate table name; report real update failures.
-        if (
-          cascadeError &&
-          !/relation|does not exist|schema cache/i.test(cascadeError.message)
-        ) {
-          return NextResponse.json(
-            {
-              error: `Project renamed, but failed to update attendance history: ${cascadeError.message}`,
-            },
-            { status: 400 }
-          );
-        }
-        if (!cascadeError) break;
-      }
+export async function DELETE(request: NextRequest) {
+  const authResult = await ensureAdmin();
+  if ('error' in authResult) {
+    return NextResponse.json(
+      { error: authResult.error },
+      { status: authResult.status }
+    );
+  }
+
+  try {
+    const body = await request.json().catch(() => ({}));
+    const projectId = (body as { project_id?: unknown }).project_id;
+
+    if (!projectId || typeof projectId !== 'string') {
+      return NextResponse.json(
+        { error: 'Project ID is required' },
+        { status: 400 }
+      );
+    }
+
+    const supabase = getAdminClient();
+
+    const { data: current, error: loadError } = await supabase
+      .from('projects')
+      .select('project_id, project_name')
+      .eq('project_id', projectId)
+      .maybeSingle();
+
+    if (loadError) {
+      return NextResponse.json({ error: loadError.message }, { status: 400 });
+    }
+    if (!current) {
+      return NextResponse.json({ error: 'Project not found' }, { status: 404 });
+    }
+
+    // A project that already owns attendance hours is historical payroll data.
+    // Deleting it would silently rewrite past attendance and salary reports, so
+    // it is refused: the admin renames it (history follows the rename) or sets
+    // it to Paused (hidden from the attendance dropdowns).
+    const linkedRows = await countAttendanceRows(
+      supabase,
+      projectId,
+      current.project_name
+    );
+
+    if (linkedRows > 0) {
+      return NextResponse.json(
+        {
+          error: `"${current.project_name}" is linked to ${linkedRows} attendance record(s), so it cannot be deleted. Rename it or set its status to Paused instead.`,
+          code: 'PROJECT_IN_USE',
+          attendanceCount: linkedRows,
+        },
+        { status: 409 }
+      );
+    }
+
+    const { error: deleteError } = await supabase
+      .from('projects')
+      .delete()
+      .eq('project_id', projectId);
+
+    if (deleteError) {
+      const message =
+        deleteError.code === '23503'
+          ? `"${current.project_name}" is still linked to attendance records and cannot be deleted. Rename it or set it to Paused instead.`
+          : deleteError.message;
+      return NextResponse.json({ error: message }, { status: 400 });
     }
 
     return NextResponse.json({
       ok: true,
-      project_id: renamedTo ?? project_id,
-      renamed: Boolean(renamedTo && renamedTo !== project_id),
+      project_id: projectId,
     });
   } catch (err) {
     return NextResponse.json(

@@ -5,6 +5,7 @@ import type {
   Project,
   ProjectDepartment,
   ProjectStatus,
+  DeleteProjectOutcome,
 } from '../services/projectService';
 
 const PROJECT_DEPARTMENTS: { value: ProjectDepartment; label: string }[] = [
@@ -36,6 +37,7 @@ interface ProjectsTabProps {
       project_status?: ProjectStatus;
     }
   ) => Promise<boolean>;
+  onDeleteProject: (projectId: string) => Promise<DeleteProjectOutcome>;
   onClearMessage: () => void;
 }
 
@@ -46,6 +48,7 @@ export function ProjectsTab({
   messageType,
   onAddProject,
   onUpdateProject,
+  onDeleteProject,
   onClearMessage,
 }: ProjectsTabProps) {
   const [newName, setNewName] = useState('');
@@ -58,6 +61,11 @@ export function ProjectsTab({
     useState<ProjectDepartment>('Construction');
   const [editStatus, setEditStatus] = useState<ProjectStatus>('active');
   const [submitting, setSubmitting] = useState(false);
+  const [deletingProject, setDeletingProject] = useState<Project | null>(null);
+  const [deleteBlockedCount, setDeleteBlockedCount] = useState<number | null>(
+    null
+  );
+  const [deleting, setDeleting] = useState(false);
 
   const openEdit = (p: Project) => {
     setEditingProject(p);
@@ -65,6 +73,36 @@ export function ProjectsTab({
     setEditDepartment(p.department);
     setEditStatus(p.project_status);
     onClearMessage();
+  };
+
+  const openDelete = (p: Project) => {
+    setDeletingProject(p);
+    setDeleteBlockedCount(null);
+    onClearMessage();
+  };
+
+  const closeDelete = () => {
+    setDeletingProject(null);
+    setDeleteBlockedCount(null);
+    onClearMessage();
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deletingProject || deleteBlockedCount !== null) return;
+    setDeleting(true);
+    try {
+      // The API verifies the project has no attendance history before deleting.
+      // A linked project comes back blocked and the modal turns into a dead end.
+      const outcome = await onDeleteProject(deletingProject.project_id);
+      if (outcome.ok) {
+        setDeletingProject(null);
+        setDeleteBlockedCount(null);
+        return;
+      }
+      if (outcome.projectInUse) setDeleteBlockedCount(outcome.attendanceCount);
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handleAddSubmit = async (e: React.FormEvent) => {
@@ -166,7 +204,10 @@ export function ProjectsTab({
           <p className="text-sm text-gray-600 mt-1">
             Projects appear in the attendance system when active. Pause projects
             to hide them from dropdowns. Use Edit to rename a project (updates the
-            database and past attendance), change type, or change status. Type
+            database and past attendance), change type, or change status. Projects
+            that already have attendance records cannot be deleted — rename or
+            pause them instead. Use Delete to remove a project added by mistake
+            (only projects with no attendance records are removed). Type
             (Construction/Maintenance) controls which department sees them.
           </p>
         </div>
@@ -226,12 +267,20 @@ export function ProjectsTab({
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-right">
-                      <button
-                        onClick={() => openEdit(p)}
-                        className="text-blue-600 hover:underline"
-                      >
-                        Edit
-                      </button>
+                      <div className="inline-flex items-center gap-3">
+                        <button
+                          onClick={() => openEdit(p)}
+                          className="text-blue-600 hover:underline"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => openDelete(p)}
+                          className="text-red-600 hover:underline"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -314,7 +363,19 @@ export function ProjectsTab({
                   {message}
                 </p>
               )}
-              <div className="mt-4 flex gap-2 justify-end">
+              <div className="mt-4 flex gap-2 items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const target = editingProject;
+                    if (!target) return;
+                    setEditingProject(null);
+                    openDelete(target);
+                  }}
+                  className="mr-auto px-4 py-2 text-red-600 border border-red-200 rounded hover:bg-red-50"
+                >
+                  Delete
+                </button>
                 <button
                   type="button"
                   onClick={() => setEditingProject(null)}
@@ -331,6 +392,110 @@ export function ProjectsTab({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete confirmation */}
+      {deletingProject && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-md w-full p-6">
+            <h3 className="text-lg font-semibold mb-2">
+              {deleteBlockedCount !== null
+                ? 'Cannot Delete Project'
+                : 'Delete Project'}
+            </h3>
+
+            {deleteBlockedCount === null ? (
+              <>
+                <p className="text-sm text-gray-700">
+                  Are you sure you want to delete{' '}
+                  <span className="font-semibold">
+                    {deletingProject.project_name}
+                  </span>
+                  ? It is removed from the project list and from the attendance
+                  dropdowns.
+                </p>
+                <p className="mt-2 text-sm text-gray-500">
+                  Projects that already have attendance records cannot be
+                  deleted — you will be asked to rename or pause them instead.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className="text-sm text-gray-700">
+                  <span className="font-semibold">
+                    {deletingProject.project_name}
+                  </span>{' '}
+                  is linked to{' '}
+                  <span className="font-semibold">
+                    {deleteBlockedCount} attendance record(s)
+                  </span>
+                  , so it cannot be deleted. Deleting it would change past
+                  attendance and salary reports.
+                </p>
+                <p className="mt-2 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800">
+                  <span className="font-semibold">Use instead:</span> Edit to
+                  rename it (past records follow the new name), or set its status
+                  to <span className="font-semibold">Paused</span> to hide it
+                  from the attendance dropdowns.
+                </p>
+              </>
+            )}
+
+            {message && deleteBlockedCount === null && (
+              <p
+                className={`mt-3 text-sm ${
+                  messageType === 'error' ? 'text-red-500' : 'text-green-500'
+                }`}
+              >
+                {message}
+              </p>
+            )}
+
+            <div className="mt-4 flex gap-2 justify-end">
+              {deleteBlockedCount === null ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={closeDelete}
+                    className="px-4 py-2 border rounded hover:bg-gray-50"
+                    disabled={deleting}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDeleteConfirm}
+                    disabled={deleting}
+                    className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {deleting ? 'Checking...' : 'Delete Project'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={closeDelete}
+                    className="px-4 py-2 border rounded hover:bg-gray-50"
+                  >
+                    Close
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = deletingProject;
+                      closeDelete();
+                      if (target) openEdit(target);
+                    }}
+                    className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700"
+                  >
+                    Edit Project
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

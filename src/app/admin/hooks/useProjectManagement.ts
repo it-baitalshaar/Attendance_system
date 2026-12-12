@@ -3,12 +3,17 @@ import {
   fetchProjectsService,
   createProjectService,
   updateProjectService,
+  deleteProjectService,
+  ProjectInUseError,
 } from '../services/projectService';
 import type {
   Project,
   ProjectDepartment,
   ProjectStatus,
+  DeleteProjectOutcome,
 } from '../services/projectService';
+
+export type { DeleteProjectOutcome };
 
 export function useProjectManagement() {
   const [projects, setProjects] = useState<Project[]>([]);
@@ -79,6 +84,30 @@ export function useProjectManagement() {
     }
   };
 
+  const deleteProject = async (
+    projectId: string
+  ): Promise<DeleteProjectOutcome> => {
+    setMessage('');
+    try {
+      await deleteProjectService(projectId);
+      setMessage('Project deleted successfully');
+      setMessageType('success');
+      await loadProjects();
+      return { ok: true };
+    } catch (err) {
+      const projectInUse = err instanceof ProjectInUseError;
+      setMessage(
+        err instanceof Error ? err.message : 'Failed to delete project'
+      );
+      setMessageType('error');
+      return {
+        ok: false,
+        projectInUse,
+        attendanceCount: projectInUse ? err.attendanceCount : 0,
+      };
+    }
+  };
+
   return {
     projects,
     loading,
@@ -87,6 +116,7 @@ export function useProjectManagement() {
     loadProjects,
     addProject,
     updateProject,
+    deleteProject,
     setMessage,
   };
 }

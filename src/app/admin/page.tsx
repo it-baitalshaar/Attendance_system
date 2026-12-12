@@ -147,6 +147,7 @@ function AdminPageContent() {
     messageType: projectsMessageType,
     addProject,
     updateProject,
+    deleteProject,
     setMessage: setProjectsMessage,
   } = useProjectManagement();
 
@@ -227,6 +228,7 @@ function AdminPageContent() {
           messageType={projectsMessageType}
           onAddProject={addProject}
           onUpdateProject={updateProject}
+          onDeleteProject={deleteProject}
           onClearMessage={() => setProjectsMessage('')}
         />
       )}
