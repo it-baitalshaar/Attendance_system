@@ -30,7 +30,11 @@ import {
 } from '@/app/lib/attendanceReportPreJoin';
 import { computePayrollFromDays } from '../../services/payrollCalculation';
 import { buildAttendanceReportWhatsAppMessage } from '@/lib/attendanceReportEmailHtml';
-import { getCurrentPayrollYearMonth, getPayrollPeriodBounds } from '@/lib/payrollPeriod';
+import {
+  getCurrentPayrollYearMonth,
+  getPayrollPeriodBounds,
+  payrollMonthLabel,
+} from '@/lib/payrollPeriod';
 import { buildBaitalshaarReportBasename } from '@/lib/reportPdf/baitalshaarReportFilename';
 import { setPrintPageOrientation } from '@/lib/printPageOrientation';
 import { PayrollReportDeliveryPanel } from './PayrollReportDeliveryPanel';
@@ -160,6 +164,8 @@ function getDefaultPayrollDates(): { from: string; to: string } {
 
 export function AttendanceReportSection() {
   const { report, submissions, from: reportFrom, to: reportTo, loading, error, projectsWarning, fetchReport } = useAttendanceReport();
+  const [payrollYearMonth, setPayrollYearMonth] = useState(() => getCurrentPayrollYearMonth());
+  const [customRange, setCustomRange] = useState(false);
   const [fromDate, setFromDate] = useState(() => getDefaultPayrollDates().from);
   const [toDate, setToDate] = useState(() => getDefaultPayrollDates().to);
   const [department, setDepartment] = useState(ALL);
@@ -203,6 +209,24 @@ export function AttendanceReportSection() {
   useEffect(() => {
     setPrintOrientation(suggestPrintOrientation(countInclusiveDays(fromDate, toDate)));
   }, [fromDate, toDate]);
+
+  const handlePayrollMonthChange = (value: string) => {
+    setPayrollYearMonth(value);
+    if (!customRange && value) {
+      const { from, to } = getPayrollPeriodBounds(value);
+      setFromDate(from);
+      setToDate(to);
+    }
+  };
+
+  const handleCustomRangeToggle = (checked: boolean) => {
+    setCustomRange(checked);
+    if (!checked && payrollYearMonth) {
+      const { from, to } = getPayrollPeriodBounds(payrollYearMonth);
+      setFromDate(from);
+      setToDate(to);
+    }
+  };
 
   /** Switch template to the remembered / default layout for the selected department. */
   useEffect(() => {
@@ -965,14 +989,46 @@ export function AttendanceReportSection() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
             <div>
-              <label className="block text-sm font-medium mb-1">From date</label>
-              <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full p-2 border rounded" />
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">To date</label>
-              <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full p-2 border rounded" />
+              <label className="block text-sm font-medium mb-1">Payroll month</label>
+              <input
+                type="month"
+                value={payrollYearMonth}
+                onChange={(e) => handlePayrollMonthChange(e.target.value)}
+                disabled={customRange}
+                className="w-full p-2 border rounded disabled:bg-gray-50 disabled:text-gray-500"
+              />
+              {!customRange && payrollYearMonth && fromDate && toDate && (
+                <p className="text-xs text-gray-400 mt-1">
+                  {payrollMonthLabel(payrollYearMonth)}: {fromDate} → {toDate}
+                </p>
+              )}
             </div>
           </div>
+
+          <div className="mb-4">
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={customRange}
+                onChange={(e) => handleCustomRangeToggle(e.target.checked)}
+                className="rounded"
+              />
+              Custom date range
+            </label>
+          </div>
+
+          {customRange && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-4">
+              <div>
+                <label className="block text-sm font-medium mb-1">From date</label>
+                <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} className="w-full p-2 border rounded" />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">To date</label>
+                <input type="date" value={toDate} onChange={(e) => setToDate(e.target.value)} className="w-full p-2 border rounded" />
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-2">
             <button
