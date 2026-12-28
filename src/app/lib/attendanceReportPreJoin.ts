@@ -197,6 +197,62 @@ function eachIsoDay(from: Date, to: Date): string[] {
   return out;
 }
 
+/** Wording shown on the report for an employee the supervisor marked inactive. */
+export const INACTIVE_SUPERVISOR_NOTE =
+  'Marked inactive by supervisor — employee is on vacation or may have resigned';
+
+export interface InactiveEmployeeNotice {
+  /** True when the report should show the supervisor inactive note. */
+  show: boolean;
+  /** Last recorded attendance day in the report period (YYYY-MM-DD), null when none. */
+  lastRecordedDate: string | null;
+  /** Recorded attendance days inside the period (active days). */
+  activeDays: number;
+}
+
+/**
+ * Decides whether an inactive employee needs the supervisor note on the report.
+ *
+ * Only employees who were active for part of the period and then stopped
+ * (last recorded day before the period end) are flagged — e.g. an employee
+ * active half the month or a little before the supervisor marked them inactive
+ * (vacation or possible resignation). Employees inactive from a previous month
+ * (no rows in this period) or who finished the full period are not flagged.
+ */
+export function resolveInactiveEmployeeNotice(params: {
+  status?: string | null;
+  days: AttendanceReportDay[];
+  calFrom: string;
+  calTo: string;
+}): InactiveEmployeeNotice {
+  const empty: InactiveEmployeeNotice = {
+    show: false,
+    lastRecordedDate: null,
+    activeDays: 0,
+  };
+  const { status, days, calFrom, calTo } = params;
+  if (String(status ?? '').trim().toLowerCase() !== 'inactive') return empty;
+
+  const from = parseIso(calFrom);
+  const to = parseIso(calTo);
+  if (!from || !to) return empty;
+  const start = toLocalIso(from);
+  const end = toLocalIso(to);
+
+  const recorded = days
+    .map((d) => String(d.date ?? '').trim().slice(0, 10))
+    .filter((d) => d >= start && d <= end)
+    .sort();
+
+  if (recorded.length === 0) return empty;
+  const last = recorded[recorded.length - 1];
+  return {
+    show: last < end,
+    lastRecordedDate: last,
+    activeDays: recorded.length,
+  };
+}
+
 /** Calendar days in the window that have no attendance row. */
 export function missingDatesInWindow(
   days: AttendanceReportDay[],

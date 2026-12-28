@@ -21,12 +21,14 @@ import {
   type AttendanceReportTemplate,
 } from '@/app/lib/attendanceReportTemplate';
 import {
+  INACTIVE_SUPERVISOR_NOTE,
   missingDatesInWindow,
   readRememberedHideInactiveTail,
   readRememberedHidePreJoin,
   rememberHideInactiveTail,
   rememberHidePreJoin,
   resolveExpectedWindow,
+  resolveInactiveEmployeeNotice,
 } from '@/app/lib/attendanceReportPreJoin';
 import { computePayrollFromDays } from '../../services/payrollCalculation';
 import { buildAttendanceReportWhatsAppMessage } from '@/lib/attendanceReportEmailHtml';
@@ -465,11 +467,20 @@ export function AttendanceReportSection() {
       hideInactiveTail,
     });
     const missingDays = missingDatesInWindow(emp.days, expectedWindow).length;
+    const inactiveNotice = resolveInactiveEmployeeNotice({
+      status: emp.employee.status,
+      days: emp.days,
+      calFrom: summaryCalFrom,
+      calTo: summaryCalTo,
+    });
     return {
       employee: emp.employee,
       ...s,
       recordedDays: emp.days.length,
       missingDays,
+      inactiveNotice: inactiveNotice.show,
+      inactiveLastDate: inactiveNotice.lastRecordedDate,
+      inactiveActiveDays: inactiveNotice.activeDays,
       preJoinDays: expectedWindow.preJoinDates.length,
       expectedDays: expectedWindow.days,
       awo: s.absentDays.filter((d) => d.status_code === 'AWO').length,
@@ -815,6 +826,20 @@ export function AttendanceReportSection() {
             padding: 2px 8px !important;
             font-size: 6pt !important;
             line-height: 1.15 !important;
+          }
+          .inactive-notice {
+            padding: 2px 8px !important;
+            font-size: 6pt !important;
+            line-height: 1.15 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .inactive-summary-note {
+            padding: 2px 8px !important;
+            font-size: 6pt !important;
+            line-height: 1.15 !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
           }
           .overall-summary-table-wrap {
             overflow: visible !important;
@@ -1183,6 +1208,9 @@ export function AttendanceReportSection() {
                 grandTotalSalary: attendanceOnly ? 0 : grandTotals.totalSalary,
                 issueCount: totalIssueDays,
                 employeesWithIssues: employeesWithIssues.length,
+                inactiveEmployeeNames: employeeSummaries
+                  .filter((s) => s.inactiveNotice)
+                  .map((s) => s.employee.name),
                 template,
               })
             }
@@ -1221,6 +1249,12 @@ export function AttendanceReportSection() {
           const missingDates = missingDatesInWindow(empReport.days, expectedWindow);
           const preJoinDates = expectedWindow.preJoinDates;
           const inactiveDates = expectedWindow.inactiveDates;
+          const inactiveNotice = resolveInactiveEmployeeNotice({
+            status: empReport.employee.status,
+            days: empReport.days,
+            calFrom,
+            calTo,
+          });
           const joiningDateLabel = empReport.employee.joining_date
             ? formatDateShort(String(empReport.employee.joining_date).slice(0, 10))
             : '';
@@ -1370,6 +1404,21 @@ export function AttendanceReportSection() {
                 </div>
               </div>
 
+              {inactiveNotice.show && (
+                <div
+                  className="inactive-notice px-5 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800"
+                  style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } as React.CSSProperties}
+                >
+                  <span className="font-semibold">{INACTIVE_SUPERVISOR_NOTE}.</span>{' '}
+                  <span>
+                    Active {inactiveNotice.activeDays} day{inactiveNotice.activeDays !== 1 ? 's' : ''} this period
+                    {inactiveNotice.lastRecordedDate
+                      ? ` · last recorded ${formatDateShort(inactiveNotice.lastRecordedDate)}`
+                      : ''}
+                  </span>
+                </div>
+              )}
+
               {/* ── Summary Strip ── */}
               <div
                 className="emp-summary border-b"
@@ -1422,7 +1471,7 @@ export function AttendanceReportSection() {
               </div>
 
               {/* ── Data-quality banner: missing days + incomplete hours (merged) ── */}
-              {(missingDates.length > 0 || openIssues.length > 0 || explainedIssues.length > 0 || preJoinDates.length > 0 || inactiveDates.length > 0) && (() => {
+              {(missingDates.length > 0 || openIssues.length > 0 || explainedIssues.length > 0 || preJoinDates.length > 0 || inactiveDates.length > 0 || inactiveNotice.show) && (() => {
                 const rows = [
                   ...missingDates.map((d) => ({
                     key: `missing-${d}`,
@@ -1455,14 +1504,18 @@ export function AttendanceReportSection() {
                       )}) not counted`
                     : '';
                 // Days after an inactive employee's last recorded day are not expected.
-                const inactiveLine =
+                const inactiveTail =
                   inactiveDates.length > 0
-                    ? `Inactive — ${inactiveDates.length} later day${
+                    ? `${inactiveDates.length} later day${
                         inactiveDates.length !== 1 ? 's' : ''
                       } (${formatDateShort(inactiveDates[0])} – ${formatDateShort(
                         inactiveDates[inactiveDates.length - 1]
                       )}) not counted`
                     : '';
+                const inactiveLine =
+                  inactiveNotice.show
+                    ? `${INACTIVE_SUPERVISOR_NOTE}${inactiveTail ? ` — ${inactiveTail}` : ''}`
+                    : inactiveTail;
 
                 return (
                   <div
@@ -1480,7 +1533,11 @@ export function AttendanceReportSection() {
                         </span>
                       ) : (
                         <span className="text-xs font-semibold text-slate-500 uppercase tracking-wide shrink-0">
-                          {preJoinDates.length > 0 ? 'Before joining date' : 'Not expected'}
+                          {preJoinDates.length > 0
+                            ? 'Before joining date'
+                            : inactiveNotice.show
+                              ? 'Inactive employee'
+                              : 'Not expected'}
                         </span>
                       )}
                       {openCount === 0 && explainedIssues.length > 0 && (
@@ -1917,7 +1974,14 @@ export function AttendanceReportSection() {
                   {employeeSummaries.map((s) => (
                     <tr key={s.employee.id} className="hover:bg-gray-50">
                       <td className="px-4 py-2">
-                        <div className="font-medium text-gray-800">{s.employee.name}</div>
+                        <div className="font-medium text-gray-800">
+                          {s.employee.name}
+                          {s.inactiveNotice && (
+                            <span className="ml-1.5 inline-block align-middle text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-gray-400 font-mono">{s.employee.id} · {s.employee.department}</div>
                       </td>
                       <td className="px-3 py-2 text-center tabular-nums">
@@ -2041,7 +2105,14 @@ export function AttendanceReportSection() {
                   {employeeSummaries.map((s) => (
                     <tr key={s.employee.id} className="hover:bg-gray-50">
                       <td className="px-4 py-2">
-                        <div className="font-medium text-gray-800">{s.employee.name}</div>
+                        <div className="font-medium text-gray-800">
+                          {s.employee.name}
+                          {s.inactiveNotice && (
+                            <span className="ml-1.5 inline-block align-middle text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-200">
+                              Inactive
+                            </span>
+                          )}
+                        </div>
                         <div className="text-xs text-gray-400 font-mono">{s.employee.id} · {s.employee.department}</div>
                       </td>
                       <td className="px-3 py-2 text-center tabular-nums">
@@ -2096,6 +2167,31 @@ export function AttendanceReportSection() {
               </table>
             </div>
             )}
+
+            {/* Inactive employees flagged by the supervisor (vacation / possible resignation) */}
+            {(() => {
+              const inactiveSummaries = employeeSummaries.filter((s) => s.inactiveNotice);
+              if (inactiveSummaries.length === 0) return null;
+              return (
+                <div
+                  className="inactive-summary-note px-5 py-2.5 bg-amber-50 border-t border-amber-200 text-xs text-amber-800"
+                  style={{ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } as React.CSSProperties}
+                >
+                  <div>
+                    <span className="font-semibold">Inactive employees:</span>{' '}
+                    {inactiveSummaries.map((s, i) => (
+                      <span key={s.employee.id}>
+                        {i > 0 ? ' · ' : ''}
+                        {s.employee.name} ({s.employee.id}) — active {s.inactiveActiveDays} day
+                        {s.inactiveActiveDays !== 1 ? 's' : ''}
+                        {s.inactiveLastDate ? `, last ${formatDateShort(s.inactiveLastDate)}` : ''}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="mt-0.5 text-amber-700">{INACTIVE_SUPERVISOR_NOTE}.</div>
+                </div>
+              );
+            })()}
           </div>
         )}
 

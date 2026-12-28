@@ -67,6 +67,7 @@ export const ATTENDANCE_CAPTURE_CSS = `
   .att-table .cell-notes { overflow: hidden !important; display: -webkit-box !important; -webkit-line-clamp: 1 !important; -webkit-box-orient: vertical !important; }
   .att-table tr.row-absent { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
   .missing-banner { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; padding: 2px 8px !important; font-size: 6pt !important; }
+  .inactive-notice, .inactive-summary-note { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; padding: 2px 8px !important; font-size: 6pt !important; line-height: 1.15 !important; }
   .att-table input, .att-table select { -webkit-appearance: none; appearance: none; border: none !important; background: transparent !important; padding: 0 !important; font-size: inherit !important; color: inherit !important; outline: none !important; box-shadow: none !important; width: auto !important; }
   .emp-hdr-sig { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; min-height: 16mm !important; width: 40mm !important; border: 1pt solid #94a3b8 !important; }
   .emp-hdr-sig span { color: #e2e8f0 !important; font-size: 10pt !important; }

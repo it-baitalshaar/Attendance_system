@@ -1,4 +1,8 @@
 import type { AttendanceReportEmployeeReport } from '@/app/admin/types/attendanceReport';
+import {
+  INACTIVE_SUPERVISOR_NOTE,
+  resolveInactiveEmployeeNotice,
+} from '@/app/lib/attendanceReportPreJoin';
 import { computePayrollFromDays } from '@/app/admin/services/payrollCalculation';
 import { formatPeriodLabel } from '@/lib/payrollPeriod';
 import type { AttendanceReportTemplate } from '@/app/lib/attendanceReportTemplate';
@@ -48,12 +52,40 @@ export function buildAttendanceReportEmailHtml(input: {
   const attendanceOnly = input.template === 'attendance-only';
   const periodLabel = formatPeriodLabel(from, to);
 
+  const inactiveNotes = report
+    .map((emp) => ({
+      emp,
+      notice: resolveInactiveEmployeeNotice({
+        status: emp.employee.status,
+        days: emp.days,
+        calFrom: from,
+        calTo: to,
+      }),
+    }))
+    .filter((x) => x.notice.show);
+  const inactiveSummaryHtml =
+    inactiveNotes.length > 0
+      ? `<p style="font-size:12px;color:#b45309;margin-top:8px"><strong>Inactive employees:</strong> ${inactiveNotes
+          .map(
+            ({ emp, notice }) =>
+              `${esc(emp.employee.name)} (${esc(emp.employee.id)}) — active ${notice.activeDays} day${
+                notice.activeDays !== 1 ? 's' : ''
+              }${notice.lastRecordedDate ? `, last ${esc(notice.lastRecordedDate)}` : ''}`
+          )
+          .join(' · ')}<br/>${esc(INACTIVE_SUPERVISOR_NOTE)}.</p>`
+      : '';
+
   if (attendanceOnly) {
     const rows = report
       .map((emp) => {
         const c = countStatuses(emp.days);
+        const inactive = inactiveNotes.find((x) => x.emp.employee.id === emp.employee.id)?.notice;
         return `<tr>
-        <td>${esc(emp.employee.name)}<br/><span style="color:#6b7280;font-size:11px">${esc(emp.employee.id)} · ${esc(emp.employee.department)}</span></td>
+        <td>${esc(emp.employee.name)}${
+          inactive
+            ? `<br/><span style="color:#b45309;font-size:11px;font-weight:600">${esc(INACTIVE_SUPERVISOR_NOTE)}</span>`
+            : ''
+        }<br/><span style="color:#6b7280;font-size:11px">${esc(emp.employee.id)} · ${esc(emp.employee.department)}</span></td>
         <td style="text-align:center;font-weight:600">${c.attended}</td>
         <td style="text-align:center">${c.p || '—'}</td>
         <td style="text-align:center">${c.hdam || '—'} / ${c.hdpm || '—'}</td>
@@ -78,6 +110,7 @@ export function buildAttendanceReportEmailHtml(input: {
     </tr></thead>
     <tbody>${rows}</tbody>
   </table>
+  ${inactiveSummaryHtml}
   <p style="font-size:12px;color:#9ca3af;margin-top:20px">The full report PDF is attached to this email.</p>
 </body>
 </html>`;
@@ -90,8 +123,13 @@ export function buildAttendanceReportEmailHtml(input: {
       if (payroll.totalSalary) grandSalary += payroll.totalSalary;
       const worked = emp.days.filter((d) => d.status_code === 'P' || d.status_code === 'H').length;
       const hours = emp.days.reduce((s, d) => s + (d.working_hours ?? 0), 0);
+      const inactive = inactiveNotes.find((x) => x.emp.employee.id === emp.employee.id)?.notice;
       return `<tr>
-        <td>${esc(emp.employee.name)}<br/><span style="color:#6b7280;font-size:11px">${esc(emp.employee.id)} · ${esc(emp.employee.department)}</span></td>
+        <td>${esc(emp.employee.name)}${
+          inactive
+            ? `<br/><span style="color:#b45309;font-size:11px;font-weight:600">${esc(INACTIVE_SUPERVISOR_NOTE)}</span>`
+            : ''
+        }<br/><span style="color:#6b7280;font-size:11px">${esc(emp.employee.id)} · ${esc(emp.employee.department)}</span></td>
         <td style="text-align:center">${worked}</td>
         <td style="text-align:right">${hours}h</td>
         <td style="text-align:right">${payroll.totalSalary > 0 ? fmt(payroll.totalSalary) : '—'}</td>
@@ -115,6 +153,7 @@ export function buildAttendanceReportEmailHtml(input: {
       <td align="right">${grandSalary > 0 ? fmt(grandSalary) : '—'}</td>
     </tr></tfoot>
   </table>
+  ${inactiveSummaryHtml}
   <p style="font-size:12px;color:#9ca3af;margin-top:20px">The full report PDF is attached to this email.</p>
 </body>
 </html>`;
@@ -129,6 +168,8 @@ export function buildAttendanceReportWhatsAppMessage(input: {
   /** Days still missing hours / non-standard hours (submit-guard rules). */
   issueCount?: number;
   employeesWithIssues?: number;
+  /** Names of inactive employees flagged with the supervisor note. */
+  inactiveEmployeeNames?: string[];
   /** `standard` (default) includes the salary line; attendance-only omits it. */
   template?: AttendanceReportTemplate;
 }): string {
@@ -136,6 +177,7 @@ export function buildAttendanceReportWhatsAppMessage(input: {
   const issueCount = input.issueCount ?? 0;
   const employeesWithIssues = input.employeesWithIssues ?? 0;
   const attendanceOnly = input.template === 'attendance-only';
+  const inactiveNames = input.inactiveEmployeeNames ?? [];
   return [
     'Attendance Report',
     `Period: ${period}`,
@@ -145,6 +187,9 @@ export function buildAttendanceReportWhatsAppMessage(input: {
     !attendanceOnly && input.grandTotalSalary > 0 ? `Total Salary: ${fmt(input.grandTotalSalary)}` : '',
     issueCount > 0
       ? `WARNING: ${issueCount} incomplete day${issueCount !== 1 ? 's' : ''} across ${employeesWithIssues} employee${employeesWithIssues !== 1 ? 's' : ''} — fix before payroll`
+      : '',
+    inactiveNames.length > 0
+      ? `Inactive: ${inactiveNames.length} employee${inactiveNames.length !== 1 ? 's' : ''} — ${INACTIVE_SUPERVISOR_NOTE}: ${inactiveNames.join(', ')}`
       : '',
     '',
     'Please attach the report PDF (saved from Print / Save as PDF in the admin app).',
