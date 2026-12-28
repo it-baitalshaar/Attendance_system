@@ -45,11 +45,13 @@ export interface SalaryReportEmployee {
   workedDays: number;         // Present + Holiday-Work days
   totalHours: number;         // sum of daily working_hours
   awoDeductions: number;      // AWO day count (informational; same as attendance report)
+  /** Flat AWO penalty: awoDeductions × 8h × hourlyRate (deducted from totalSalary). */
+  awoDeductionAmount: number;
   baseSalary: number;         // totalHours × hourlyRate
   // Overtime
   overtimeAmount: number;    // sum of all daily OT earned
   // Final
-  totalSalary: number;       // round(baseSalary + overtimeAmount)
+  totalSalary: number;       // round(baseSalary + overtimeAmount − awoDeductionAmount)
   // Sick leave (paid in salary; charged to the previous working day's project when known)
   sickLeaveHours: number;    // Σ working_hours on SL days
   sickLeaveDays: number;     // count of SL days in period

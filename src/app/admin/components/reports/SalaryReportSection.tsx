@@ -34,10 +34,13 @@ const HOURS_MATCH_TOLERANCE = 0.01;
 function isEmployeeMismatch(e: {
   hoursVariance: number;
   variance: number;
+  awoDeductionAmount?: number;
 }): boolean {
+  // The flat AWO penalty lowers totalSalary but is not a project cost gap.
+  const effectiveVariance = e.variance + (e.awoDeductionAmount ?? 0);
   return (
     Math.abs(e.hoursVariance) > HOURS_MATCH_TOLERANCE ||
-    Math.abs(e.variance) > COST_MATCH_TOLERANCE
+    Math.abs(effectiveVariance) > COST_MATCH_TOLERANCE
   );
 }
 
@@ -45,6 +48,8 @@ function varianceReasonLabel(e: {
   varianceReason: string;
   sickLeaveExplainedHours: number;
   sickLeaveDays: number;
+  awoDeductionDays?: number;
+  awoDeductionAmount?: number;
   unexplainedHours: number;
 }): string | null {
   switch (e.varianceReason) {
@@ -52,6 +57,10 @@ function varianceReasonLabel(e: {
       return e.sickLeaveDays > 0
         ? `Sick Leave (${e.sickLeaveExplainedHours}h · ${e.sickLeaveDays}d)`
         : `Sick Leave (${e.sickLeaveExplainedHours}h)`;
+    case 'awo_deduction':
+      return `AWO deduction (${e.awoDeductionDays ?? 0}d${
+        e.awoDeductionAmount ? ` · −${fmt(e.awoDeductionAmount, 2)}` : ''
+      })`;
     case 'mixed':
       return `SL ${e.sickLeaveExplainedHours}h + missing ${e.unexplainedHours}h`;
     case 'missing_project_hours':
@@ -391,11 +400,13 @@ function OverallSummaryPage({
   filterLabel: string;
   printColorStyle: React.CSSProperties;
 }) {
-  const [showMismatchesOnly, setShowMismatchesOnly] = useState(!summary.isMatched);
-
   const mismatchedEmployees = useMemo(
     () => summary.employees.filter(isEmployeeMismatch),
     [summary.employees]
+  );
+  // Explained variances (e.g. flat AWO deduction) are not mismatches — do not hide rows.
+  const [showMismatchesOnly, setShowMismatchesOnly] = useState(
+    mismatchedEmployees.length > 0 && !summary.isMatched
   );
 
   const sortedEmployees = useMemo(() => {
@@ -536,7 +547,22 @@ function OverallSummaryPage({
               Click an ID to open that employee’s card.
             </>
           )}
-          {summary.grandSickLeaveExplainedHours <= 0 && (
+          {summary.grandSickLeaveExplainedHours > 0 && summary.grandAwoDeduction > 0 && (
+            <>
+              {' '}
+              Includes <strong>AWO deduction</strong> (
+              {fmt(summary.grandAwoDeduction, 2)}), which lowers salary but is not a project cost.
+            </>
+          )}
+          {summary.grandSickLeaveExplainedHours <= 0 && summary.grandAwoDeduction > 0 && (
+            <>
+              {' '}
+              — explained by <strong>AWO deduction</strong> (
+              {fmt(summary.grandAwoDeduction, 2)}), which lowers salary but is not a project cost.
+              No attendance fix needed.
+            </>
+          )}
+          {summary.grandSickLeaveExplainedHours <= 0 && summary.grandAwoDeduction <= 0 && (
             <> — within rounding tolerance for project hours. No attendance fix needed.</>
           )}
         </div>
@@ -573,6 +599,13 @@ function OverallSummaryPage({
                   )
                 </>
               )}
+            </>
+          )}
+          {summary.grandAwoDeduction > 0 && (
+            <>
+              {' '}
+              Includes <strong>AWO deduction</strong> ({fmt(summary.grandAwoDeduction, 2)}), which
+              lowers salary but is not a project cost.
             </>
           )}
           {summary.grandSickLeaveExplainedHours > 0 && (
@@ -655,7 +688,7 @@ function OverallSummaryPage({
                 const mismatch = isEmployeeMismatch(e);
                 const reason = varianceReasonLabel(e);
                 const rowTone =
-                  e.varianceReason === 'sick_leave'
+                  e.varianceReason === 'sick_leave' || e.varianceReason === 'awo_deduction'
                     ? 'bg-sky-50/80 hover:bg-sky-50'
                     : mismatch
                       ? 'bg-amber-50/80 hover:bg-amber-50'
@@ -712,7 +745,8 @@ function OverallSummaryPage({
                       ) : (
                         <span
                           className={`font-medium ${
-                            e.varianceReason === 'sick_leave'
+                            e.varianceReason === 'sick_leave' ||
+                            e.varianceReason === 'awo_deduction'
                               ? 'text-sky-700'
                               : 'text-amber-700'
                           }`}
@@ -728,7 +762,8 @@ function OverallSummaryPage({
                       {reason ? (
                         <div
                           className={`mt-0.5 text-[10px] leading-tight ${
-                            e.varianceReason === 'sick_leave'
+                            e.varianceReason === 'sick_leave' ||
+                            e.varianceReason === 'awo_deduction'
                               ? 'text-sky-800 font-medium'
                               : e.varianceReason === 'missing_project_hours' ||
                                   e.varianceReason === 'mixed'
@@ -775,6 +810,11 @@ function OverallSummaryPage({
                 {summary.grandSickLeaveExplainedHours > 0 && (
                   <div className="mt-0.5 text-[10px] font-normal text-sky-800">
                     SL {summary.grandSickLeaveExplainedHours}h
+                  </div>
+                )}
+                {summary.grandAwoDeduction > 0 && (
+                  <div className="mt-0.5 text-[10px] font-normal text-sky-800">
+                    AWO −{fmt(summary.grandAwoDeduction, 2)}
                   </div>
                 )}
               </td>
@@ -1289,6 +1329,7 @@ export function SalaryReportSection() {
               workedDays,
               totalHours,
               awoDeductions,
+              awoDeductionAmount = 0,
               baseSalary,
               overtimeAmount,
               totalSalary,
@@ -1376,6 +1417,11 @@ export function SalaryReportSection() {
                       label="AWO Days"
                       value={awoDeductions}
                       color={awoDeductions > 0 ? 'text-red-600' : 'text-gray-300'}
+                      sub={
+                        awoDeductions > 0 && awoDeductionAmount > 0
+                          ? `−${fmt(awoDeductionAmount, 2)}`
+                          : undefined
+                      }
                     />
                     <StatCell
                       label="Base Salary"
@@ -1405,8 +1451,21 @@ export function SalaryReportSection() {
                             {fmt(overtimeAmount, 2)}
                           </span>
                         </div>
-                        <span className="text-gray-400">=</span>
                       </>
+                    )}
+                    {awoDeductionAmount > 0 && (
+                      <>
+                        <span className="text-gray-400">−</span>
+                        <div>
+                          <span className="text-gray-500">AWO deduction</span>
+                          <span className="ml-2 font-semibold text-red-600 tabular-nums">
+                            {fmt(awoDeductionAmount, 2)}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    {(overtimeAmount > 0 || awoDeductionAmount > 0) && (
+                      <span className="text-gray-400">=</span>
                     )}
                   </div>
                   <div className="flex items-center gap-3">

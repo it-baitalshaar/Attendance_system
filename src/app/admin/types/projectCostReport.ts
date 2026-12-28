@@ -45,6 +45,10 @@ export interface EmployeeReconciliationRow {
   projectHours: number;
   totalHours: number;
   hoursVariance: number;
+  /** AWO day count in period (flat penalty days). */
+  awoDeductionDays: number;
+  /** Flat AWO penalty deducted from totalSalary (awoDeductionDays × 8h × hourlyRate). */
+  awoDeductionAmount: number;
   /** Payable SL hours in period (charged to prior-day project when known). */
   sickLeaveHours: number;
   sickLeaveDays: number;
@@ -55,6 +59,7 @@ export interface EmployeeReconciliationRow {
   /**
    * Why Cost/Hrs Δ exists for this employee.
    * - sick_leave: fully explained by SL pay
+   * - awo_deduction: hours match; Cost Δ is the flat AWO penalty only
    * - missing_project_hours: work hours not logged to projects
    * - mixed: SL + missing project hours
    * - rounding: hours match; small Cost Δ from salary rounding
@@ -62,6 +67,7 @@ export interface EmployeeReconciliationRow {
    */
   varianceReason:
     | 'sick_leave'
+    | 'awo_deduction'
     | 'missing_project_hours'
     | 'mixed'
     | 'rounding'
@@ -92,6 +98,8 @@ export interface SalaryReconciliationSummary {
   isExplained: boolean;
   grandSickLeaveHours: number;
   grandSickLeaveExplainedHours: number;
+  /** Total flat AWO penalty deducted from salaries (not a project cost). */
+  grandAwoDeduction: number;
   grandUnexplainedHours: number;
   employees: EmployeeReconciliationRow[];
   projects: ProjectSummaryRow[];

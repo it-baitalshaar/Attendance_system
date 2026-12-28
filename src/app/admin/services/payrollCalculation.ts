@@ -3,6 +3,9 @@
  * Hourly rate: monthly salary ÷ (calendar month days × 8) from report start date.
  * Base pay: sum of daily working_hours × hourly rate.
  * Overtime: OT hours × type multiplier × hourly rate (1.25 / 1.5 / 2.5).
+ * AWO (absence without excuse): the day itself carries 0 hours (unpaid, not in base
+ * pay) PLUS a flat 1-day penalty of 8 × hourly rate deducted from the total.
+ * Total salary = base pay + overtime − AWO deduction.
  */
 
 import type { AttendanceReportDay } from '../types/attendanceReport';
@@ -202,7 +205,8 @@ export function computePayrollFromDays(
   const awoDeductionAmount = s.awo * 8 * hourlyRate;
   const baseSalary = s.totalHours * hourlyRate;
   const overtimeAmount = otNormalAmount + otHolidayAmount + otPublicHolidayAmount;
-  const totalSalary = Math.round(baseSalary + overtimeAmount);
+  // AWO = unpaid day (0h, already absent from baseSalary) + flat 1-day penalty.
+  const totalSalary = Math.round(baseSalary + overtimeAmount - awoDeductionAmount);
 
   return {
     monthDays,

@@ -42,6 +42,7 @@ export type AttendanceIssueCode =
   | 'hours_not_standard'
   | 'over_8_no_ot'
   | 'weekend_no_hours'
+  | 'weekend_hours_no_ot'
   | 'weekend_on_workday'
   | 'ot_without_hours'
   | 'overtime_on_leave'
@@ -325,8 +326,24 @@ export function evaluateEntry(params: {
   }
 
   // Weekend / holiday work hours legitimately vary (the empty case is handled above),
-  // so no standard-hours or over-8 rule applies to them.
-  if (kind === 'weekend' || kind === 'holiday-work') return hits;
+  // so no standard-hours or over-8 rule applies to them. At submit, still warn when
+  // weekend work is entered as regular working hours with no OT (a common mistake
+  // that underpays the weekend ×1.5 rate) — the report path stays quiet on old data.
+  if (kind === 'weekend' || kind === 'holiday-work') {
+    if (
+      context === 'submit' &&
+      kind === 'weekend' &&
+      hours > HOURS_EPSILON &&
+      overtimeHours <= HOURS_EPSILON
+    ) {
+      hits.push({
+        code: 'weekend_hours_no_ot',
+        severity: 'warning',
+        message: `Weekend day has ${formatHours(hours)} entered as regular working hours with no overtime — weekend work should be logged as weekend overtime (×1.5). Move the hours to OT before submitting.`,
+      });
+    }
+    return hits;
+  }
 
   if (hours > EXPECTED_REGULAR_HOURS.present + HOURS_EPSILON && overtimeHours <= HOURS_EPSILON) {
     hits.push({
@@ -350,7 +367,12 @@ export function evaluateEntry(params: {
     hits.push({
       code: 'hours_not_standard',
       severity: 'error',
-      message: `Entered ${formatHours(hours)}, expected ${formatHours(expected)}.`,
+      message:
+        context === 'submit' && kind === 'present' && underFilled
+          ? `Normal working hours incomplete: entered ${formatHours(hours)} of ${formatHours(
+              expected
+            )}. Put the full ${formatHours(expected)} in working hours; anything extra goes to overtime.`
+          : `Entered ${formatHours(hours)}, expected ${formatHours(expected)}.`,
     });
   }
 

@@ -35,15 +35,32 @@ export function generateSalaryReportPdfBuffer(input: {
   y += 5;
   doc.text(`View: ${viewMode === 'project' ? 'By Project' : 'By Employee'}`, margin, y);
   y += 8;
+  const awoDeductionDays = summary.employees.reduce(
+    (s, e) => s + (e.awoDeductionDays ?? 0),
+    0
+  );
+  const explainedNotes: string[] = [];
+  if (summary.grandSickLeaveExplainedHours > 0) {
+    explainedNotes.push(
+      `Sick Leave ${summary.grandSickLeaveExplainedHours}h: ${summary.employees
+        .filter((e) => e.sickLeaveExplainedHours > 0.01)
+        .map((e) => e.employeeId)
+        .join(', ')}`
+    );
+  }
+  if (summary.grandAwoDeduction > 0) {
+    explainedNotes.push(
+      `AWO deduction ${awoDeductionDays}d: -${fmt(summary.grandAwoDeduction, 2)}`
+    );
+  }
   doc.text(
     `Total Salary: ${fmt(summary.grandTotalSalary)}  |  Project Cost: ${fmt(summary.grandProjectCost, 2)}  |  Variance: ${
       summary.isMatched
         ? 'Matched'
         : summary.isExplained
-          ? `${fmt(summary.grandVariance, 2)} (Sick Leave ${summary.grandSickLeaveExplainedHours}h: ${summary.employees
-              .filter((e) => e.sickLeaveExplainedHours > 0.01)
-              .map((e) => e.employeeId)
-              .join(', ')})`
+          ? `${fmt(summary.grandVariance, 2)}${
+              explainedNotes.length > 0 ? ` (${explainedNotes.join('; ')})` : ''
+            }`
           : fmt(summary.grandVariance, 2)
     }`,
     margin,
@@ -66,13 +83,15 @@ export function generateSalaryReportPdfBuffer(input: {
       Math.abs(e.variance) <= 0.5 ? '✓' : fmt(e.variance, 2),
       e.varianceReason === 'sick_leave'
         ? `Sick Leave (${e.sickLeaveExplainedHours}h)`
-        : e.varianceReason === 'mixed'
-          ? `SL ${e.sickLeaveExplainedHours}h + missing ${e.unexplainedHours}h`
-          : e.varianceReason === 'missing_project_hours'
-            ? `Missing ${e.unexplainedHours}h`
-            : e.varianceReason === 'rounding'
-              ? 'Rounding'
-              : '—',
+        : e.varianceReason === 'awo_deduction'
+          ? `AWO deduction (${e.awoDeductionDays ?? 0}d)`
+          : e.varianceReason === 'mixed'
+            ? `SL ${e.sickLeaveExplainedHours}h + missing ${e.unexplainedHours}h`
+            : e.varianceReason === 'missing_project_hours'
+              ? `Missing ${e.unexplainedHours}h`
+              : e.varianceReason === 'rounding'
+                ? 'Rounding'
+                : '—',
     ]),
     foot: [
       [
@@ -82,9 +101,16 @@ export function generateSalaryReportPdfBuffer(input: {
         '',
         '',
         summary.isMatched ? '✓' : fmt(summary.grandVariance, 2),
-        summary.grandSickLeaveExplainedHours > 0
-          ? `SL ${summary.grandSickLeaveExplainedHours}h`
-          : '',
+        [
+          summary.grandSickLeaveExplainedHours > 0
+            ? `SL ${summary.grandSickLeaveExplainedHours}h`
+            : '',
+          summary.grandAwoDeduction > 0
+            ? `AWO ${awoDeductionDays}d -${fmt(summary.grandAwoDeduction, 2)}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('; '),
       ],
     ],
     styles: { fontSize: 8, cellPadding: 2 },

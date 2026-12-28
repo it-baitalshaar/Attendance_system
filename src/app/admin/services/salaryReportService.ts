@@ -266,6 +266,7 @@ export function buildSalaryReport(input: {
       workedDays: payroll.workedDays,
       totalHours: payroll.totalHours,
       awoDeductions: payroll.awoDeductions,
+      awoDeductionAmount: payroll.awoDeductionAmount,
       baseSalary: payroll.baseSalary,
       overtimeAmount: payroll.overtimeAmount,
       totalSalary: payroll.totalSalary,

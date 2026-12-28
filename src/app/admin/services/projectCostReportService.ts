@@ -87,11 +87,20 @@ export function buildSalaryReconciliationSummary(
     const { base, ot, total, hours } = sumProjectCosts(emp.projects);
     const hoursVariance = emp.totalHours - hours;
     const variance = emp.totalSalary - total;
+    const awoDeductionAmount = emp.awoDeductionAmount ?? 0;
+    // The flat AWO penalty lowers totalSalary but is not a project cost — add it
+    // back so the reconciliation does not mislabel it as missing hours / rounding.
+    const varianceWithoutAwo = variance + awoDeductionAmount;
     const classified = classifyVariance({
       hoursVariance,
-      variance,
+      variance: varianceWithoutAwo,
       sickLeaveHours: Math.max(0, emp.sickLeaveHours - (emp.sickLeaveChargedHours ?? 0)),
     });
+    const varianceReason =
+      awoDeductionAmount > 0 &&
+      (classified.varianceReason === 'none' || classified.varianceReason === 'rounding')
+        ? 'awo_deduction'
+        : classified.varianceReason;
 
     return {
       employeeId: emp.employee.id,
@@ -107,9 +116,12 @@ export function buildSalaryReconciliationSummary(
       projectHours: hours,
       totalHours: emp.totalHours,
       hoursVariance,
+      awoDeductionDays: emp.awoDeductions ?? 0,
+      awoDeductionAmount,
       sickLeaveHours: emp.sickLeaveHours,
       sickLeaveDays: emp.sickLeaveDays,
       ...classified,
+      varianceReason,
     };
   });
 
@@ -138,6 +150,7 @@ export function buildSalaryReconciliationSummary(
     (s, e) => s + e.sickLeaveExplainedHours,
     0
   );
+  const grandAwoDeduction = employees.reduce((s, e) => s + e.awoDeductionAmount, 0);
   const grandUnexplainedHours = employees.reduce(
     (s, e) => s + Math.max(0, e.unexplainedHours),
     0
@@ -158,6 +171,7 @@ export function buildSalaryReconciliationSummary(
     isExplained: grandUnexplainedHours <= HOURS_TOLERANCE,
     grandSickLeaveHours,
     grandSickLeaveExplainedHours,
+    grandAwoDeduction,
     grandUnexplainedHours,
     employees,
     projects,

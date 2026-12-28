@@ -1737,20 +1737,18 @@ export function AttendanceReportSection() {
                           )}
                           {showDailySalary && (() => {
                             const hr = salarySummary!.hourlyRate;
-                            const isAwo = day.status_code === 'AWO';
-                            // SL/A count in base pay (hours × rate). Only AWO is a flat deduction.
-                            // Previously SL/A forced PAY to "—" while totals still included their hours.
-                            const dayPay = isAwo
-                              ? -Math.round(8 * hr)
-                              : Math.round(
-                                  day.working_hours * hr +
-                                  day.overtime.normal * 1.25 * hr +
-                                  day.overtime.holiday * 1.5 * hr +
-                                  day.overtime.public_holiday * 2.5 * hr
-                                );
+                            // SL/A count in base pay (hours × rate). AWO is an unpaid day (0h → no
+                            // pay for that day); its flat 1-day penalty is deducted in the header
+                            // (AWO −…) and Overall Summary Deduction column, not on the day row.
+                            const dayPay = Math.round(
+                              day.working_hours * hr +
+                              day.overtime.normal * 1.25 * hr +
+                              day.overtime.holiday * 1.5 * hr +
+                              day.overtime.public_holiday * 2.5 * hr
+                            );
                             return (
                               <td className="px-3 py-2 text-right tabular-nums text-xs font-medium">
-                                {dayPay === 0 && !isAwo
+                                {dayPay === 0
                                   ? <span className="text-gray-300">—</span>
                                   : dayPay < 0
                                     ? <span className="text-red-500">−{Math.abs(dayPay).toLocaleString('en-US')}</span>

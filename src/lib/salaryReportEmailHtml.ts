@@ -29,6 +29,34 @@ export function buildSalaryReportEmailHtml(input: {
   const periodLabel = formatPeriodLabel(from, to);
   const matched = summary.isMatched;
   const explained = summary.isExplained;
+  const awoDeductionDays = summary.employees.reduce(
+    (s, e) => s + (e.awoDeductionDays ?? 0),
+    0
+  );
+  const explainedParts: string[] = [];
+  if (summary.grandSickLeaveExplainedHours > 0) {
+    explainedParts.push(
+      `Sick Leave (${summary.grandSickLeaveExplainedHours}h) from ${summary.employees
+        .filter((e) => e.sickLeaveExplainedHours > 0.01)
+        .sort((a, b) => b.sickLeaveExplainedHours - a.sickLeaveExplainedHours)
+        .map(
+          (e) =>
+            `${e.employeeId} (${e.sickLeaveExplainedHours}h${
+              e.sickLeaveDays > 0 ? ` · ${e.sickLeaveDays}d` : ''
+            })`
+        )
+        .join(', ')} — not charged to projects`
+    );
+  }
+  if (summary.grandAwoDeduction > 0) {
+    explainedParts.push(
+      `AWO deduction (${awoDeductionDays}d · −${fmt(summary.grandAwoDeduction, 2)}) — lowers salary, not a project cost`
+    );
+  }
+  const explainedSummary =
+    explainedParts.length > 0
+      ? explainedParts.join('; ')
+      : 'explained (no attendance fix needed)';
 
   const employeeRows = [...summary.employees]
     .sort((a, b) => Math.abs(b.variance) - Math.abs(a.variance))
@@ -36,16 +64,19 @@ export function buildSalaryReportEmailHtml(input: {
       const reason =
         e.varianceReason === 'sick_leave'
           ? `Sick Leave (${e.sickLeaveExplainedHours}h)`
-          : e.varianceReason === 'mixed'
-            ? `SL ${e.sickLeaveExplainedHours}h + missing ${e.unexplainedHours}h`
-            : e.varianceReason === 'missing_project_hours'
-              ? `Missing project hours (${e.unexplainedHours}h)`
-              : e.varianceReason === 'rounding'
-                ? 'Rounding'
-                : '—';
+          : e.varianceReason === 'awo_deduction'
+            ? `AWO deduction (${e.awoDeductionDays ?? 0}d)`
+            : e.varianceReason === 'mixed'
+              ? `SL ${e.sickLeaveExplainedHours}h + missing ${e.unexplainedHours}h`
+              : e.varianceReason === 'missing_project_hours'
+                ? `Missing project hours (${e.unexplainedHours}h)`
+                : e.varianceReason === 'rounding'
+                  ? 'Rounding'
+                  : '—';
+      const effectiveVariance = e.variance + (e.awoDeductionAmount ?? 0);
       const highlight =
-        Math.abs(e.variance) > 0.5 || Math.abs(e.hoursVariance) > 0.01
-          ? e.varianceReason === 'sick_leave'
+        Math.abs(effectiveVariance) > 0.5 || Math.abs(e.hoursVariance) > 0.01
+          ? e.varianceReason === 'sick_leave' || e.varianceReason === 'awo_deduction'
             ? ' style="background:#f0f9ff"'
             : ' style="background:#fffbeb"'
           : '';
@@ -100,19 +131,7 @@ export function buildSalaryReportEmailHtml(input: {
           matched
             ? 'Matched ✓'
             : explained
-              ? fmt(summary.grandVariance, 2) +
-                (summary.grandSickLeaveExplainedHours > 0
-                  ? ` — Sick Leave (${summary.grandSickLeaveExplainedHours}h) from ${summary.employees
-                      .filter((e) => e.sickLeaveExplainedHours > 0.01)
-                      .sort((a, b) => b.sickLeaveExplainedHours - a.sickLeaveExplainedHours)
-                      .map(
-                        (e) =>
-                          `${e.employeeId} (${e.sickLeaveExplainedHours}h${
-                            e.sickLeaveDays > 0 ? ` · ${e.sickLeaveDays}d` : ''
-                          })`
-                      )
-                      .join(', ')} — not charged to projects`
-                  : ' — explained (no attendance fix needed)')
+              ? `${fmt(summary.grandVariance, 2)} — ${explainedSummary}`
               : fmt(summary.grandVariance, 2) + ' — check attendance project hours'
         }
       </td>
@@ -171,10 +190,27 @@ export function buildSalaryReportWhatsAppMessage(input: {
     input.summary.isMatched
       ? `Status: Matched ✓`
       : input.summary.isExplained
-        ? `Variance: ${fmt(input.summary.grandVariance, 2)} (Sick Leave ${input.summary.grandSickLeaveExplainedHours}h from ${input.summary.employees
-            .filter((e) => e.sickLeaveExplainedHours > 0.01)
-            .map((e) => e.employeeId)
-            .join(', ')} — not charged to projects)`
+        ? `Variance: ${fmt(input.summary.grandVariance, 2)}${(() => {
+            const parts: string[] = [];
+            if (input.summary.grandSickLeaveExplainedHours > 0) {
+              parts.push(
+                `Sick Leave ${input.summary.grandSickLeaveExplainedHours}h from ${input.summary.employees
+                  .filter((e) => e.sickLeaveExplainedHours > 0.01)
+                  .map((e) => e.employeeId)
+                  .join(', ')} — not charged to projects`
+              );
+            }
+            if (input.summary.grandAwoDeduction > 0) {
+              const days = input.summary.employees.reduce(
+                (s, e) => s + (e.awoDeductionDays ?? 0),
+                0
+              );
+              parts.push(
+                `AWO deduction ${days}d −${fmt(input.summary.grandAwoDeduction, 2)} — lowers salary, not a project cost`
+              );
+            }
+            return parts.length > 0 ? ` (${parts.join('; ')})` : '';
+          })()}`
         : `Variance: ${fmt(input.summary.grandVariance, 2)} (check attendance project hours)`,
     `Employees: ${input.summary.employeeCount}`,
     ``,
