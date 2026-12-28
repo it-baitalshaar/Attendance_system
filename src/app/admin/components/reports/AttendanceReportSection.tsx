@@ -373,6 +373,15 @@ export function AttendanceReportSection() {
           : selectedEmployeeIds[0]
         : `${selectedEmployeeIds.length} employees selected`;
 
+  const reportScopeLabel =
+    department !== ALL
+      ? selectedEmployeeIds.length > 0
+        ? `${department} · ${employeeFilterLabel}`
+        : department
+      : selectedEmployeeIds.length > 0
+        ? employeeFilterLabel
+        : 'All Departments';
+
   const toggleEmployeeId = (id: string) => {
     setSelectedEmployeeIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -1164,21 +1173,12 @@ export function AttendanceReportSection() {
                   ? selectedEmployeeIds.join(',')
                   : null
             }
-            filterLabel={
-              department !== ALL
-                ? department
-                : selectedEmployeeIds.length > 0
-                  ? employeeFilterLabel
-                  : 'All Departments'
-            }
+            filterLabel={reportScopeLabel}
             onBuildAttendanceWhatsAppMessage={() =>
               buildAttendanceReportWhatsAppMessage({
                 from: reportFrom || fromDate,
                 to: reportTo || toDate,
-                filterLabel:
-                  department !== ALL
-                    ? department
-                    : 'All Departments',
+                filterLabel: reportScopeLabel,
                 employeeCount: localReport.length,
                 grandTotalSalary: attendanceOnly ? 0 : grandTotals.totalSalary,
                 issueCount: totalIssueDays,

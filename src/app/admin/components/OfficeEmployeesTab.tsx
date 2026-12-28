@@ -6,6 +6,17 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { useOfficeEmployeesRealtime, type OfficeEmployeeRow } from '../hooks/useOfficeEmployeesRealtime';
 import { createSupabbaseFrontendClient } from '@/lib/supabase';
+import { formatPeriodLabel } from '@/lib/payrollPeriod';
+import {
+  buildOfficeOverallSummaryPdf,
+  buildOfficeOverallSummaryWhatsAppMessage,
+  computeOfficeOverallGrandTotals,
+  computeOfficeOverallSummaries,
+  type OfficeOverallSummaryRow,
+  type OfficeReportDayEntry as DayEntry,
+  type OfficeReportResult as ReportResult,
+} from '@/lib/officeAttendanceReport';
+import { PayrollReportDeliveryPanel } from './reports/PayrollReportDeliveryPanel';
 
 function formatDateTime(value: string | null) {
   if (!value) return '—';
@@ -29,12 +40,40 @@ function formatTime(value: string | null) {
   }
 }
 
+function toLocalIsoDate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 function getMonthStart(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
 }
 function getMonthEnd(d: Date): string {
   const last = new Date(d.getFullYear(), d.getMonth() + 1, 0);
   return `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}-${String(last.getDate()).padStart(2, '0')}`;
+}
+function getMonthRange(monthOffset: number): { start: string; end: string } {
+  const now = new Date();
+  const first = new Date(now.getFullYear(), now.getMonth() + monthOffset, 1);
+  const last = new Date(now.getFullYear(), now.getMonth() + monthOffset + 1, 0);
+  return { start: toLocalIsoDate(first), end: toLocalIsoDate(last) };
+}
+function getLastNDaysRange(days: number): { start: string; end: string } {
+  const end = new Date();
+  const start = new Date();
+  start.setDate(start.getDate() - Math.max(0, days - 1));
+  return { start: toLocalIsoDate(start), end: toLocalIsoDate(end) };
+}
+function formatDayHeader(date: string): { weekday: string; day: string; full: string } {
+  try {
+    const d = new Date(`${date}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return { weekday: '', day: date.slice(8, 10), full: date };
+    return {
+      weekday: d.toLocaleDateString('en-US', { weekday: 'short' }),
+      day: date.slice(8, 10),
+      full: d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }),
+    };
+  } catch {
+    return { weekday: '', day: date.slice(8, 10), full: date };
+  }
 }
 function getDaysAgo(days: number): string {
   const d = new Date();
@@ -57,20 +96,15 @@ function getUaeTodayIso(): string {
   return `${parts.year ?? '1970'}-${parts.month ?? '01'}-${parts.day ?? '01'}`;
 }
 
-type DayEntry = { checkIn: string | null; checkOut: string | null; hours: number };
-type ReportResult = {
-  employee: { id: string; employee_code: string; name: string; department: string };
-  daily: Record<string, DayEntry>;
-  monthlyTotal: number;
-};
-
 function getDatesInRange(start: string, end: string): string[] {
   const out: string[] = [];
-  const d = new Date(start);
-  const e = new Date(end);
+  if (!start || !end) return out;
+  const d = new Date(`${start}T00:00:00.000Z`);
+  const e = new Date(`${end}T00:00:00.000Z`);
+  if (Number.isNaN(d.getTime()) || Number.isNaN(e.getTime())) return out;
   while (d <= e) {
     out.push(d.toISOString().slice(0, 10));
-    d.setDate(d.getDate() + 1);
+    d.setUTCDate(d.getUTCDate() + 1);
   }
   return out;
 }
@@ -257,129 +291,15 @@ function downloadReportAsExcel(
   XLSX.writeFile(wb, `monthly-report-${start}-${end}.xlsx`);
 }
 
-type OfficeOverallSummaryRow = {
-  employee: ReportResult['employee'];
-  presentDays: number;
-  completeDays: number;
-  incompleteDays: number;
-  noPunchDays: number;
-  totalHours: number;
-  avgHours: number;
-};
-
-function computeOfficeOverallSummaries(
-  rows: ReportResult[],
-  dates: string[]
-): OfficeOverallSummaryRow[] {
-  return rows.map((r) => {
-    let presentDays = 0;
-    let completeDays = 0;
-    let incompleteDays = 0;
-    let noPunchDays = 0;
-    for (const date of dates) {
-      const day = r.daily[date];
-      if (!day) {
-        noPunchDays++;
-        continue;
-      }
-      const hasIn = !!day.checkIn;
-      const hasOut = !!day.checkOut;
-      const hasHours = (day.hours ?? 0) > 0;
-      if (hasIn || hasHours) {
-        presentDays++;
-        if (hasIn && hasOut) completeDays++;
-        else if (hasIn && !hasOut) incompleteDays++;
-      } else {
-        noPunchDays++;
-      }
-    }
-    const totalHours = Math.round(r.monthlyTotal * 100) / 100;
-    const avgHours =
-      presentDays > 0 ? Math.round((totalHours / presentDays) * 100) / 100 : 0;
-    return {
-      employee: r.employee,
-      presentDays,
-      completeDays,
-      incompleteDays,
-      noPunchDays,
-      totalHours,
-      avgHours,
-    };
-  });
-}
-
 function downloadOverallSummaryAsPDF(
   summaries: OfficeOverallSummaryRow[],
   start: string,
   end: string,
   departmentLabel: string
 ) {
-  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-  const margin = 10;
-  doc.setFontSize(14);
-  doc.setFont('helvetica', 'bold');
-  doc.text('Office Attendance — Overall Summary', margin, 12);
-  doc.setFontSize(10);
-  doc.setFont('helvetica', 'normal');
-  doc.text(
-    `Period: ${start} → ${end}  |  ${departmentLabel}  |  ${summaries.length} employee${summaries.length !== 1 ? 's' : ''}`,
-    margin,
-    18
+  buildOfficeOverallSummaryPdf(summaries, start, end, departmentLabel).save(
+    `office-overall-summary-${start}-${end}.pdf`
   );
-
-  const totals = summaries.reduce(
-    (acc, s) => {
-      acc.presentDays += s.presentDays;
-      acc.completeDays += s.completeDays;
-      acc.incompleteDays += s.incompleteDays;
-      acc.noPunchDays += s.noPunchDays;
-      acc.totalHours += s.totalHours;
-      return acc;
-    },
-    { presentDays: 0, completeDays: 0, incompleteDays: 0, noPunchDays: 0, totalHours: 0 }
-  );
-
-  autoTable(doc, {
-    startY: 24,
-    margin: { left: margin, right: margin },
-    head: [['Employee', 'Code', 'Dept', 'Present', 'Complete', 'Incomplete', 'No punch', 'Total Hrs', 'Avg Hrs/Day']],
-    body: summaries.map((s) => [
-      s.employee.name,
-      s.employee.employee_code || '—',
-      s.employee.department || '—',
-      String(s.presentDays),
-      String(s.completeDays),
-      s.incompleteDays > 0 ? String(s.incompleteDays) : '—',
-      s.noPunchDays > 0 ? String(s.noPunchDays) : '—',
-      s.totalHours > 0 ? `${s.totalHours.toFixed(1)}h` : '—',
-      s.avgHours > 0 ? s.avgHours.toFixed(2) : '—',
-    ]),
-    foot: [[
-      `TOTAL — ${summaries.length} employee${summaries.length !== 1 ? 's' : ''}`,
-      '',
-      '',
-      String(totals.presentDays),
-      String(totals.completeDays),
-      totals.incompleteDays > 0 ? String(totals.incompleteDays) : '—',
-      totals.noPunchDays > 0 ? String(totals.noPunchDays) : '—',
-      totals.totalHours > 0 ? `${Math.round(totals.totalHours * 100) / 100}h` : '—',
-      '',
-    ]],
-    styles: { fontSize: 8, cellPadding: 1.5, textColor: [31, 41, 55] },
-    headStyles: { fillColor: [49, 46, 129], textColor: [255, 255, 255], fontStyle: 'bold', fontSize: 8 },
-    footStyles: { fillColor: [241, 245, 249], fontStyle: 'bold' },
-    columnStyles: {
-      0: { cellWidth: 42 },
-      3: { halign: 'center' },
-      4: { halign: 'center' },
-      5: { halign: 'center' },
-      6: { halign: 'center' },
-      7: { halign: 'right' },
-      8: { halign: 'right' },
-    },
-  });
-
-  doc.save(`office-overall-summary-${start}-${end}.pdf`);
 }
 
 function downloadOverallSummaryAsExcel(
@@ -493,13 +413,19 @@ export function OfficeEmployeesTab() {
   const uaeThisMonthIso = useMemo(() => uaeTodayIso.slice(0, 7), [uaeTodayIso]);
   const [reportStart, setReportStart] = useState(getMonthStart(now));
   const [reportEnd, setReportEnd] = useState(getMonthEnd(now));
-  const [reportData, setReportData] = useState<{ results: ReportResult[]; grandTotal: number } | null>(null);
+  const [reportData, setReportData] = useState<{
+    results: ReportResult[];
+    grandTotal: number;
+    start: string;
+    end: string;
+  } | null>(null);
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState('');
   type ReportSortKey = 'name' | 'department' | 'monthlyTotal';
   const [reportSortBy, setReportSortBy] = useState<ReportSortKey>('name');
   const [reportSortDir, setReportSortDir] = useState<'asc' | 'desc'>('asc');
   const [reportDepartmentFilter, setReportDepartmentFilter] = useState<string>('');
+  const [reportSearch, setReportSearch] = useState('');
   type EmployeeSortKey = 'name' | 'employee_code' | 'department' | 'created_at';
   const [employeeSortBy, setEmployeeSortBy] = useState<EmployeeSortKey>('name');
   const [employeeSortDir, setEmployeeSortDir] = useState<'asc' | 'desc'>('asc');
@@ -529,22 +455,53 @@ export function OfficeEmployeesTab() {
   const [editAttendanceSaving, setEditAttendanceSaving] = useState(false);
   const [editAttendanceError, setEditAttendanceError] = useState('');
 
-  const fetchReport = useCallback(async () => {
-    setReportLoading(true);
-    setReportError('');
-    try {
-      const res = await fetch(`/api/office/report?start=${reportStart}&end=${reportEnd}`);
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        setReportError(data?.error || 'Failed to load report');
-        setReportData(null);
+  const fetchReport = useCallback(
+    async (startArg?: string, endArg?: string) => {
+      const start = startArg ?? reportStart;
+      const end = endArg ?? reportEnd;
+      if (!start || !end) {
+        setReportError('Select both start and end dates.');
         return;
       }
-      setReportData({ results: data.results ?? [], grandTotal: data.grandTotal ?? 0 });
-    } finally {
-      setReportLoading(false);
-    }
-  }, [reportStart, reportEnd]);
+      setReportLoading(true);
+      setReportError('');
+      try {
+        const res = await fetch(`/api/office/report?start=${start}&end=${end}`);
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setReportError(data?.error || 'Failed to load report');
+          setReportData(null);
+          return;
+        }
+        const loadedStart = typeof data.start === 'string' ? data.start.slice(0, 10) : start;
+        const loadedEnd = typeof data.end === 'string' ? data.end.slice(0, 10) : end;
+        setReportData({
+          results: data.results ?? [],
+          grandTotal: data.grandTotal ?? 0,
+          start: loadedStart,
+          end: loadedEnd,
+        });
+      } catch (err) {
+        setReportError(err instanceof Error ? err.message : 'Failed to load report');
+        setReportData(null);
+      } finally {
+        setReportLoading(false);
+      }
+    },
+    [reportStart, reportEnd]
+  );
+
+  const applyReportPreset = (preset: 'thisMonth' | 'lastMonth' | 'last7') => {
+    const range =
+      preset === 'thisMonth'
+        ? getMonthRange(0)
+        : preset === 'lastMonth'
+          ? getMonthRange(-1)
+          : getLastNDaysRange(7);
+    setReportStart(range.start);
+    setReportEnd(range.end);
+    fetchReport(range.start, range.end);
+  };
 
   const fetchPunches = useCallback(async () => {
     setPunchesLoading(true);
@@ -662,7 +619,13 @@ export function OfficeEmployeesTab() {
     return m;
   }, [employees]);
 
-  const reportDates = useMemo(() => getDatesInRange(reportStart, reportEnd), [reportStart, reportEnd]);
+  const loadedReportStart = reportData?.start ?? reportStart;
+  const loadedReportEnd = reportData?.end ?? reportEnd;
+
+  const reportDates = useMemo(
+    () => getDatesInRange(loadedReportStart, loadedReportEnd),
+    [loadedReportStart, loadedReportEnd]
+  );
 
   const reportDepartments = useMemo(() => {
     if (!reportData?.results.length) return [];
@@ -676,6 +639,16 @@ export function OfficeEmployeesTab() {
     if (reportDepartmentFilter) {
       list = list.filter((r) => r.employee.department === reportDepartmentFilter);
     }
+    const q = reportSearch.trim().toLowerCase();
+    if (q) {
+      const terms = q.split(/\s+/).filter(Boolean);
+      list = list.filter((r) => {
+        const hay = [r.employee.name, r.employee.employee_code, r.employee.department]
+          .join(' ')
+          .toLowerCase();
+        return terms.every((term) => hay.includes(term));
+      });
+    }
     const dir = reportSortDir === 'asc' ? 1 : -1;
     list = [...list].sort((a, b) => {
       if (reportSortBy === 'name') {
@@ -687,26 +660,22 @@ export function OfficeEmployeesTab() {
       return dir * (a.monthlyTotal - b.monthlyTotal);
     });
     return list;
-  }, [reportData?.results, reportDepartmentFilter, reportSortBy, reportSortDir]);
+  }, [reportData?.results, reportDepartmentFilter, reportSearch, reportSortBy, reportSortDir]);
+
+  const reportFilteredTotal = useMemo(
+    () => reportRows.reduce((sum, r) => sum + r.monthlyTotal, 0),
+    [reportRows]
+  );
 
   const officeOverallSummaries = useMemo(
     () => computeOfficeOverallSummaries(reportRows, reportDates),
     [reportRows, reportDates]
   );
 
-  const officeOverallGrand = useMemo(() => {
-    return officeOverallSummaries.reduce(
-      (acc, s) => {
-        acc.presentDays += s.presentDays;
-        acc.completeDays += s.completeDays;
-        acc.incompleteDays += s.incompleteDays;
-        acc.noPunchDays += s.noPunchDays;
-        acc.totalHours += s.totalHours;
-        return acc;
-      },
-      { presentDays: 0, completeDays: 0, incompleteDays: 0, noPunchDays: 0, totalHours: 0 }
-    );
-  }, [officeOverallSummaries]);
+  const officeOverallGrand = useMemo(
+    () => computeOfficeOverallGrandTotals(officeOverallSummaries),
+    [officeOverallSummaries]
+  );
 
   const toggleReportSort = (key: ReportSortKey) => {
     if (reportSortBy === key) setReportSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -715,6 +684,50 @@ export function OfficeEmployeesTab() {
       setReportSortDir('asc');
     }
   };
+
+  const toggleEmployeeSort = (key: EmployeeSortKey) => {
+    if (employeeSortBy === key) setEmployeeSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setEmployeeSortBy(key);
+      setEmployeeSortDir(key === 'created_at' ? 'desc' : 'asc');
+    }
+  };
+
+  const clearEmployeeFilters = () => {
+    setQuery('');
+    setEmployeeDepartmentFilter('');
+  };
+
+  const reportScopeLabel = reportDepartmentFilter || 'All departments';
+
+  const sendOverallReportEmail = useCallback(async () => {
+    if (!reportData) {
+      return { ok: false, error: 'Generate the monthly report first.' };
+    }
+    try {
+      const res = await fetch('/api/office/send-overall-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          start: loadedReportStart,
+          end: loadedReportEnd,
+          department: reportDepartmentFilter || null,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        sent?: number;
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error ?? 'Failed to send email' };
+      }
+      return { ok: true, sent: data.sent };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to send email' };
+    }
+  }, [reportData, loadedReportStart, loadedReportEnd, reportDepartmentFilter]);
 
   const openEdit = useCallback((e: OfficeEmployeeRow) => {
     setEditEmployee(e);
@@ -972,19 +985,12 @@ export function OfficeEmployeesTab() {
             employee reports.
           </p>
         </div>
-        <div className="w-full sm:w-80 space-y-2">
-          <label className="block text-sm text-gray-600 mb-1">Search employees</label>
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="code, name, email, department..."
-            className="w-full border rounded px-3 py-2"
-          />
+        <div className="w-full sm:w-72 flex flex-col items-stretch gap-2">
           <button
             type="button"
             onClick={runDueReportsNow}
             disabled={sendingDueNow}
-            className="w-full text-sm px-3 py-2 rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            className="w-full text-sm px-3 py-2 rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-50 font-medium"
           >
             {sendingDueNow ? 'Running due reports…' : 'Run due reports now'}
           </button>
@@ -1075,17 +1081,62 @@ export function OfficeEmployeesTab() {
           </div>
           <button
             type="button"
-            onClick={fetchReport}
-            disabled={reportLoading}
-            className="px-4 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+            onClick={() => fetchReport()}
+            disabled={reportLoading || !reportStart || !reportEnd}
+            className="px-4 py-2 rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 font-medium"
           >
             {reportLoading ? 'Loading…' : 'Load report'}
+          </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 mb-4 -mt-1">
+          <span className="text-xs text-gray-500">Quick range:</span>
+          <button
+            type="button"
+            onClick={() => applyReportPreset('thisMonth')}
+            disabled={reportLoading}
+            className="px-2.5 py-1 rounded border border-gray-200 bg-gray-50 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+          >
+            This month
+          </button>
+          <button
+            type="button"
+            onClick={() => applyReportPreset('lastMonth')}
+            disabled={reportLoading}
+            className="px-2.5 py-1 rounded border border-gray-200 bg-gray-50 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+          >
+            Last month
+          </button>
+          <button
+            type="button"
+            onClick={() => applyReportPreset('last7')}
+            disabled={reportLoading}
+            className="px-2.5 py-1 rounded border border-gray-200 bg-gray-50 text-xs text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+          >
+            Last 7 days
           </button>
         </div>
         {reportError && <p className="text-sm text-red-600 mb-2">{reportError}</p>}
         {reportData && (
           <>
+            <div className="mb-2 text-sm text-gray-600">
+              Report period:{' '}
+              <span className="font-semibold text-gray-800">
+                {loadedReportStart} → {loadedReportEnd}
+              </span>{' '}
+              · {reportDates.length} day{reportDates.length !== 1 ? 's' : ''}
+            </div>
             <div className="flex flex-wrap items-center gap-3 mb-3">
+              <div>
+                <label className="sr-only" htmlFor="office-report-search">Search report</label>
+                <input
+                  id="office-report-search"
+                  type="text"
+                  value={reportSearch}
+                  onChange={(e) => setReportSearch(e.target.value)}
+                  placeholder="Search employee, code, department..."
+                  className="border rounded px-3 py-1.5 text-sm bg-white min-w-[240px]"
+                />
+              </div>
               <div className="flex items-center gap-2">
                 <label className="text-sm text-gray-600">Department:</label>
                 <select
@@ -1099,6 +1150,18 @@ export function OfficeEmployeesTab() {
                   ))}
                 </select>
               </div>
+              {(reportSearch.trim() || reportDepartmentFilter) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReportSearch('');
+                    setReportDepartmentFilter('');
+                  }}
+                  className="text-xs underline text-blue-700"
+                >
+                  Clear filters
+                </button>
+              )}
               <p className="text-sm text-gray-600">
                 Showing <strong>{reportRows.length}</strong> of {reportData.results.length} employees
                 {reportDepartmentFilter && ` in ${reportDepartmentFilter}`}
@@ -1107,61 +1170,77 @@ export function OfficeEmployeesTab() {
                 <span className="text-sm text-gray-500">Download:</span>
                 <button
                   type="button"
+                  disabled={reportRows.length === 0}
                   onClick={() =>
                     downloadReportAsPDF(
                       reportRows,
                       reportDates,
-                      reportStart,
-                      reportEnd,
-                      reportRows.reduce((s, r) => s + r.monthlyTotal, 0)
+                      loadedReportStart,
+                      loadedReportEnd,
+                      reportFilteredTotal
                     )
                   }
-                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
                 >
                   PDF
                 </button>
                 <button
                   type="button"
+                  disabled={reportRows.length === 0}
                   onClick={() =>
                     downloadReportAsExcel(
                       reportRows,
                       reportDates,
-                      reportStart,
-                      reportEnd,
-                      reportRows.reduce((s, r) => s + r.monthlyTotal, 0)
+                      loadedReportStart,
+                      loadedReportEnd,
+                      reportFilteredTotal
                     )
                   }
-                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
                 >
                   Excel
                 </button>
               </div>
             </div>
-            <div className="overflow-x-auto rounded-lg border border-gray-200">
+            <div className="overflow-x-auto rounded-lg border border-gray-200 max-h-[70vh]">
               <table className="min-w-full divide-y divide-gray-200 text-sm">
-                <thead className="bg-gray-50">
+                <thead className="bg-gray-50 sticky top-0 z-20">
                   <tr>
-                    <th className="sticky left-0 z-10 bg-gray-50 w-[160px] max-w-[160px] px-3 py-2.5 text-left font-medium text-gray-600 whitespace-nowrap border-r border-gray-200">
+                    <th
+                      aria-sort={reportSortBy === 'name' ? (reportSortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                      className="sticky left-0 z-30 bg-gray-50 w-[160px] max-w-[160px] px-3 py-2.5 text-left font-medium text-gray-600 whitespace-nowrap border-r border-gray-200"
+                    >
                       <button type="button" onClick={() => toggleReportSort('name')} className="flex items-center gap-1 hover:text-gray-900">
                         Employee
                         {reportSortBy === 'name' && (reportSortDir === 'asc' ? ' ↑' : ' ↓')}
                       </button>
                     </th>
-                    <th className="sticky left-[160px] z-10 bg-gray-50 w-[120px] max-w-[120px] px-3 py-2.5 text-left font-medium text-gray-600 whitespace-nowrap border-r border-gray-200">
+                    <th
+                      aria-sort={reportSortBy === 'department' ? (reportSortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                      className="sticky left-[160px] z-30 bg-gray-50 w-[120px] max-w-[120px] px-3 py-2.5 text-left font-medium text-gray-600 whitespace-nowrap border-r border-gray-200"
+                    >
                       <button type="button" onClick={() => toggleReportSort('department')} className="flex items-center gap-1 hover:text-gray-900">
                         Department
                         {reportSortBy === 'department' && (reportSortDir === 'asc' ? ' ↑' : ' ↓')}
                       </button>
                     </th>
                     {reportDates.map((date) => {
-                      const day = date.slice(8, 10);
+                      const { weekday, day, full } = formatDayHeader(date);
                       return (
-                        <th key={date} className="px-2 py-2 text-center font-medium text-gray-500 whitespace-nowrap min-w-[88px]">
-                          {day}
+                        <th
+                          key={date}
+                          title={full}
+                          className="px-2 py-1.5 text-center font-medium text-gray-500 whitespace-nowrap min-w-[84px] align-bottom"
+                        >
+                          <div className="text-[10px] text-gray-400 uppercase tracking-wide">{weekday}</div>
+                          <div className="text-sm text-gray-700">{day}</div>
                         </th>
                       );
                     })}
-                    <th className="sticky right-0 z-10 bg-gray-50 w-[72px] max-w-[72px] px-2 py-2.5 text-right font-medium text-gray-600 whitespace-nowrap border-l border-gray-200">
+                    <th
+                      aria-sort={reportSortBy === 'monthlyTotal' ? (reportSortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                      className="sticky right-0 z-30 bg-gray-50 w-[84px] max-w-[84px] px-2 py-2.5 text-right font-medium text-gray-600 whitespace-nowrap border-l border-gray-200"
+                    >
                       <button type="button" onClick={() => toggleReportSort('monthlyTotal')} className="flex items-center justify-end gap-1 w-full hover:text-gray-900">
                         Regular (h)
                         {reportSortBy === 'monthlyTotal' && (reportSortDir === 'asc' ? ' ↑' : ' ↓')}
@@ -1170,6 +1249,15 @@ export function OfficeEmployeesTab() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-200 bg-white">
+                  {reportRows.length === 0 && (
+                    <tr>
+                      <td colSpan={reportDates.length + 3} className="px-4 py-6 text-center text-gray-500">
+                        {reportData.results.length === 0
+                          ? 'No office attendance records found for this period.'
+                          : 'No employees match your search or department filter in this report.'}
+                      </td>
+                    </tr>
+                  )}
                   {reportRows.map((r) => (
                     <tr key={r.employee.id} className="group hover:bg-gray-50/80">
                       <td className="sticky left-0 z-[1] bg-white group-hover:bg-gray-50/80 w-[160px] max-w-[160px] px-3 py-2 border-r border-gray-100 whitespace-nowrap">
@@ -1200,7 +1288,7 @@ export function OfficeEmployeesTab() {
                           </td>
                         );
                       })}
-                      <td className="sticky right-0 z-[1] bg-white group-hover:bg-gray-50/80 w-[72px] max-w-[72px] px-2 py-2 border-l border-gray-100 text-right font-medium tabular-nums">
+                      <td className="sticky right-0 z-[1] bg-white group-hover:bg-gray-50/80 w-[84px] max-w-[84px] px-2 py-2 border-l border-gray-100 text-right font-medium tabular-nums">
                         {r.monthlyTotal.toFixed(1)}
                       </td>
                     </tr>
@@ -1209,7 +1297,13 @@ export function OfficeEmployeesTab() {
               </table>
             </div>
             <p className="mt-3 text-sm font-medium text-gray-700">
-              Grand total: <span className="font-semibold">{reportData.grandTotal.toFixed(2)}</span> hours
+              Grand total{reportSearch.trim() || reportDepartmentFilter ? ' (filtered)' : ''}:{' '}
+              <span className="font-semibold">{reportFilteredTotal.toFixed(2)}</span> hours
+              {reportRows.length !== reportData.results.length && (
+                <span className="ml-2 text-xs font-normal text-gray-500">
+                  of {reportData.grandTotal.toFixed(2)} hours for all {reportData.results.length} loaded employees
+                </span>
+              )}
             </p>
 
             {/* Overall Summary — attendance counts & hours only (no salary) */}
@@ -1231,7 +1325,7 @@ export function OfficeEmployeesTab() {
                   </div>
                   <div className="text-right text-indigo-200 text-sm">
                     <div className="text-white font-semibold text-base">
-                      {reportStart} → {reportEnd}
+                      {loadedReportStart} → {loadedReportEnd}
                     </div>
                     <div>{reportDates.length} calendar days</div>
                   </div>
@@ -1277,24 +1371,30 @@ export function OfficeEmployeesTab() {
                 <span className="text-sm text-gray-500">Download overall:</span>
                 <button
                   type="button"
+                  disabled={officeOverallSummaries.length === 0}
                   onClick={() =>
                     downloadOverallSummaryAsPDF(
                       officeOverallSummaries,
-                      reportStart,
-                      reportEnd,
-                      reportDepartmentFilter || 'All departments'
+                      loadedReportStart,
+                      loadedReportEnd,
+                      reportScopeLabel
                     )
                   }
-                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
                 >
                   PDF
                 </button>
                 <button
                   type="button"
+                  disabled={officeOverallSummaries.length === 0}
                   onClick={() =>
-                    downloadOverallSummaryAsExcel(officeOverallSummaries, reportStart, reportEnd)
+                    downloadOverallSummaryAsExcel(
+                      officeOverallSummaries,
+                      loadedReportStart,
+                      loadedReportEnd
+                    )
                   }
-                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50"
+                  className="px-3 py-1.5 rounded border border-gray-300 bg-white text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-40"
                 >
                   Excel
                 </button>
@@ -1379,6 +1479,36 @@ export function OfficeEmployeesTab() {
                 </table>
               </div>
             </div>
+
+            {/* Send Overall Summary — same saved recipients + WhatsApp as payroll reports */}
+            {officeOverallSummaries.length > 0 && (
+              <div className="no-print">
+                <PayrollReportDeliveryPanel
+                  reportKind="office-overall"
+                  title="Send Overall Summary (Email & WhatsApp)"
+                  description="Send email emails this Overall Summary (PDF attached) to the saved recipient emails via Gmail. Open email opens your mail app with the summary, and Open WhatsApp opens a pre-filled chat. Recipient emails and the WhatsApp number are shared with the payroll reports."
+                  hasReport={officeOverallSummaries.length > 0}
+                  disabled={reportLoading}
+                  from={loadedReportStart}
+                  to={loadedReportEnd}
+                  filterLabel={reportScopeLabel}
+                  customSubject={`Office Attendance — Overall Summary — ${formatPeriodLabel(
+                    loadedReportStart,
+                    loadedReportEnd
+                  )}`}
+                  onBuildCustomWhatsAppMessage={() =>
+                    buildOfficeOverallSummaryWhatsAppMessage({
+                      start: loadedReportStart,
+                      end: loadedReportEnd,
+                      departmentLabel: reportScopeLabel,
+                      calendarDays: reportDates.length,
+                      summaries: officeOverallSummaries,
+                    })
+                  }
+                  onSendEmailServer={sendOverallReportEmail}
+                />
+              </div>
+            )}
           </>
         )}
       </section>
@@ -1529,6 +1659,18 @@ export function OfficeEmployeesTab() {
 
         <div className="flex flex-wrap items-end gap-3 mb-3">
           <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="office-employee-search">
+              Search employees
+            </label>
+            <input
+              id="office-employee-search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Code, name, email, phone, department..."
+              className="border rounded px-3 py-2 text-sm bg-white min-w-[260px]"
+            />
+          </div>
+          <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Department</label>
             <select
               value={employeeDepartmentFilter}
@@ -1563,12 +1705,33 @@ export function OfficeEmployeesTab() {
               <option value="created_at-asc">Oldest first</option>
             </select>
           </div>
+          {(query.trim() || employeeDepartmentFilter) && (
+            <button
+              type="button"
+              onClick={clearEmployeeFilters}
+              className="px-3 py-2 text-xs rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+            >
+              Clear search / filters
+            </button>
+          )}
+          <p className="text-sm text-gray-600 mb-2 ml-auto">
+            Showing <strong>{sortedAndFiltered.length}</strong> of {employees.length} employees
+          </p>
         </div>
 
         {loading ? (
           <p className="p-4 text-center">Loading office employees…</p>
         ) : sortedAndFiltered.length === 0 ? (
-          <p className="p-4 text-center text-gray-600">No office employees match your search or filter.</p>
+          <div className="p-6 text-center text-gray-600 bg-white rounded-lg border">
+            <p>No office employees match your search or filter.</p>
+            <button
+              type="button"
+              onClick={clearEmployeeFilters}
+              className="mt-2 text-sm underline text-blue-700"
+            >
+              Clear search / filters
+            </button>
+          </div>
         ) : (
           <div className="overflow-x-auto bg-white rounded-lg shadow">
             <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -1576,17 +1739,65 @@ export function OfficeEmployeesTab() {
                 <tr>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Actions</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Daily email</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Code</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Name</th>
+                  <th
+                    aria-sort={employeeSortBy === 'employee_code' ? (employeeSortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleEmployeeSort('employee_code')}
+                      className="inline-flex items-center gap-1 hover:text-gray-900"
+                    >
+                      Code
+                      {employeeSortBy === 'employee_code' && (employeeSortDir === 'asc' ? ' ↑' : ' ↓')}
+                    </button>
+                  </th>
+                  <th
+                    aria-sort={employeeSortBy === 'name' ? (employeeSortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleEmployeeSort('name')}
+                      className="inline-flex items-center gap-1 hover:text-gray-900"
+                    >
+                      Name
+                      {employeeSortBy === 'name' && (employeeSortDir === 'asc' ? ' ↑' : ' ↓')}
+                    </button>
+                  </th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Email (BioTime)</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Personal email</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Phone</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Department</th>
+                  <th
+                    aria-sort={employeeSortBy === 'department' ? (employeeSortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleEmployeeSort('department')}
+                      className="inline-flex items-center gap-1 hover:text-gray-900"
+                    >
+                      Department
+                      {employeeSortBy === 'department' && (employeeSortDir === 'asc' ? ' ↑' : ' ↓')}
+                    </button>
+                  </th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Salary</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Min / Max (h/mo)</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Device ID</th>
                   <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Token</th>
-                  <th className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider">Created</th>
+                  <th
+                    aria-sort={employeeSortBy === 'created_at' ? (employeeSortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                    className="px-4 py-3 text-left font-medium text-gray-500 uppercase tracking-wider"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleEmployeeSort('created_at')}
+                      className="inline-flex items-center gap-1 hover:text-gray-900"
+                    >
+                      Created
+                      {employeeSortBy === 'created_at' && (employeeSortDir === 'asc' ? ' ↑' : ' ↓')}
+                    </button>
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-200">

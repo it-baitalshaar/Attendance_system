@@ -9,14 +9,19 @@ import {
   EMAIL_REGEX,
   type PayrollReportEmailRow,
 } from '../../services/payrollReportDeliveryService';
-import { buildWhatsAppUrl } from '@/lib/payrollReportWhatsApp';
-import { openMailtoCompose } from '@/lib/payrollReportMailto';
+import {
+  buildWhatsAppUrl,
+  isValidWhatsAppNumber,
+} from '@/lib/payrollReportWhatsApp';
+import { buildMailtoUrl } from '@/lib/payrollReportMailto';
 import { buildSalaryReportWhatsAppMessage } from '@/lib/salaryReportEmailHtml';
 import { formatPeriodLabel } from '@/lib/payrollPeriod';
 import type { SalaryReconciliationSummary } from '../../types/projectCostReport';
 
+export type PayrollReportKind = 'salary' | 'attendance' | 'office-overall';
+
 interface PayrollReportDeliveryPanelProps {
-  reportKind: 'salary' | 'attendance';
+  reportKind: PayrollReportKind;
   hasReport: boolean;
   disabled?: boolean;
   from?: string;
@@ -31,6 +36,16 @@ interface PayrollReportDeliveryPanelProps {
     grandTotalSalary: number;
   };
   onBuildAttendanceWhatsAppMessage?: () => string;
+  /** Optional title override (e.g. Office Overall Summary). */
+  title?: string;
+  /** Optional helper text override. */
+  description?: string;
+  /** Optional subject override for the email compose window. */
+  customSubject?: string;
+  /** Custom WhatsApp/email summary builder (used by Office Overall Summary). */
+  onBuildCustomWhatsAppMessage?: () => string | null;
+  /** Optional server-side email send (sends to the saved recipients with attachment). */
+  onSendEmailServer?: () => Promise<{ ok: boolean; sent?: number; error?: string }>;
 }
 
 export function PayrollReportDeliveryPanel({
@@ -42,6 +57,11 @@ export function PayrollReportDeliveryPanel({
   filterLabel = 'All Departments',
   reconciliationSummary = null,
   onBuildAttendanceWhatsAppMessage,
+  title = 'Send report (Email & WhatsApp)',
+  description,
+  customSubject,
+  onBuildCustomWhatsAppMessage,
+  onSendEmailServer,
 }: PayrollReportDeliveryPanelProps) {
   const [emails, setEmails] = useState<PayrollReportEmailRow[]>([]);
   const [whatsappNumber, setWhatsappNumber] = useState('+971527249586');
@@ -50,6 +70,7 @@ export function PayrollReportDeliveryPanel({
   const [emailError, setEmailError] = useState('');
   const [saveWaStatus, setSaveWaStatus] = useState('');
   const [sendStatus, setSendStatus] = useState('');
+  const [sendingServerEmail, setSendingServerEmail] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoadingSettings(true);
@@ -98,6 +119,16 @@ export function PayrollReportDeliveryPanel({
   };
 
   const handleSaveWhatsApp = async () => {
+    if (!whatsappNumber.trim()) {
+      setSaveWaStatus('Enter a WhatsApp number.');
+      setTimeout(() => setSaveWaStatus(''), 2500);
+      return;
+    }
+    if (!isValidWhatsAppNumber(whatsappNumber)) {
+      setSaveWaStatus('Invalid number — use e.g. +971527249586.');
+      setTimeout(() => setSaveWaStatus(''), 3000);
+      return;
+    }
     setSaveWaStatus('Saving…');
     const { error } = await savePayrollReportWhatsApp(whatsappNumber);
     setSaveWaStatus(error ? error : 'Saved.');
@@ -105,6 +136,9 @@ export function PayrollReportDeliveryPanel({
   };
 
   const buildSummaryMessage = (): string | null => {
+    if (onBuildCustomWhatsAppMessage) {
+      return onBuildCustomWhatsAppMessage();
+    }
     if (reportKind === 'salary' && reconciliationSummary) {
       return buildSalaryReportWhatsAppMessage({ from, to, filterLabel, summary: reconciliationSummary });
     }
@@ -114,50 +148,83 @@ export function PayrollReportDeliveryPanel({
     return null;
   };
 
-  const handleOpenEmail = () => {
-    if (!from || !to || emails.length === 0) return;
-    const message = buildSummaryMessage();
-    if (!message) {
-      setSendStatus('Generate the report first.');
-      return;
-    }
-
+  const buildSubject = (): string => {
+    if (customSubject) return customSubject;
     const periodLabel = formatPeriodLabel(from, to);
-    const subject =
-      reportKind === 'salary'
-        ? `Salary & Project Cost Report — ${periodLabel}`
-        : `Attendance Report — ${periodLabel}`;
-
-    openMailtoCompose(
-      emails.map((e) => e.email),
-      subject,
-      message
-    );
-    setSendStatus('Email app opened — attach the PDF you saved from Print / Save as PDF.');
-    setTimeout(() => setSendStatus(''), 6000);
+    if (reportKind === 'salary') return `Salary & Project Cost Report — ${periodLabel}`;
+    if (reportKind === 'attendance') return `Attendance Report — ${periodLabel}`;
+    return `Office Attendance — Overall Summary — ${periodLabel}`;
   };
 
-  const handleOpenWhatsApp = () => {
-    if (!from || !to || !whatsappNumber.trim()) return;
-    const message = buildSummaryMessage();
-    if (!message) {
-      setSendStatus('Generate the report first.');
+  const summaryMessage = buildSummaryMessage();
+  const whatsappNumberValid = isValidWhatsAppNumber(whatsappNumber);
+  const canSend = hasReport && !disabled;
+  const emailReady = canSend && emails.length > 0 && !loadingSettings && !!from && !!to;
+  const mailtoHref =
+    emailReady && summaryMessage
+      ? buildMailtoUrl(
+          emails.map((e) => e.email),
+          buildSubject(),
+          summaryMessage
+        )
+      : '';
+  const whatsappHref =
+    canSend && summaryMessage && whatsappNumberValid
+      ? buildWhatsAppUrl(whatsappNumber, summaryMessage)
+      : '';
+
+  const flashStatus = (message: string, ms = 6000) => {
+    setSendStatus(message);
+    setTimeout(() => setSendStatus(''), ms);
+  };
+
+  const handleSendEmailServer = async () => {
+    if (!onSendEmailServer || !canSend) return;
+    setSendingServerEmail(true);
+    setSendStatus('Sending email…');
+    try {
+      const result = await onSendEmailServer();
+      if (result.ok) {
+        flashStatus(
+          `Email sent to ${result.sent ?? emails.length} recipient${
+            (result.sent ?? emails.length) !== 1 ? 's' : ''
+          } with the report PDF attached.`
+        );
+      } else {
+        flashStatus(result.error ?? 'Failed to send email.');
+      }
+    } catch (err) {
+      flashStatus(err instanceof Error ? err.message : 'Failed to send email.');
+    } finally {
+      setSendingServerEmail(false);
+    }
+  };
+
+  const handleCopySummary = async () => {
+    if (!summaryMessage) {
+      flashStatus('Generate the report first.');
       return;
     }
-
-    window.open(buildWhatsAppUrl(whatsappNumber, message), '_blank', 'noopener,noreferrer');
-    setSendStatus('WhatsApp opened — attach the PDF you saved from Print / Save as PDF.');
-    setTimeout(() => setSendStatus(''), 6000);
+    try {
+      await navigator.clipboard.writeText(summaryMessage);
+      flashStatus('Summary copied — paste it in WhatsApp, email, or anywhere else.');
+    } catch {
+      flashStatus('Could not copy the summary. Select and copy it manually.');
+    }
   };
 
   return (
     <div className="mt-6 p-4 rounded-lg border border-gray-200 bg-gray-50/80">
-      <h3 className="text-sm font-semibold text-gray-800 mb-1">Send report (Email &amp; WhatsApp)</h3>
+      <h3 className="text-sm font-semibold text-gray-800 mb-1">{title}</h3>
       <p className="text-xs text-gray-500 mb-4">
-        <strong>1.</strong> Use <strong>Print / Save as PDF</strong> to save the report.{' '}
-        <strong>2.</strong> Click Open email or Open WhatsApp below.{' '}
-        <strong>3.</strong> Attach the PDF in your email or chat before sending. Recipient emails and
-        the WhatsApp number are saved here for reuse each month.
+        {description ?? (
+          <>
+            <strong>1.</strong> Use <strong>Print / Save as PDF</strong> to save the report.{' '}
+            <strong>2.</strong> Send email / Open email or Open WhatsApp below.{' '}
+            <strong>3.</strong> Attach the PDF in your email or chat before sending. Recipient emails
+            and the WhatsApp number are saved here for reuse each month.
+          </>
+        )}
       </p>
 
       <div className="mb-4">
@@ -217,7 +284,9 @@ export function PayrollReportDeliveryPanel({
             value={whatsappNumber}
             onChange={(e) => setWhatsappNumber(e.target.value)}
             placeholder="+971527249586"
-            className="border rounded px-3 py-2 w-48 max-w-full text-sm"
+            className={`border rounded px-3 py-2 w-48 max-w-full text-sm ${
+              whatsappNumber.trim() && !whatsappNumberValid ? 'border-red-400' : ''
+            }`}
           />
           <button
             type="button"
@@ -228,25 +297,77 @@ export function PayrollReportDeliveryPanel({
           </button>
           {saveWaStatus && <span className="text-xs text-gray-600">{saveWaStatus}</span>}
         </div>
-        <p className="text-xs text-gray-400 mt-1">Default: +971527249586. Edit and save to change.</p>
+        {whatsappNumber.trim() && !whatsappNumberValid ? (
+          <p className="text-xs text-red-500 mt-1">
+            Enter a valid WhatsApp number (e.g. +971527249586 or 0527249586).
+          </p>
+        ) : (
+          <p className="text-xs text-gray-400 mt-1">Default: +971527249586. Edit and save to change.</p>
+        )}
       </div>
 
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        {onSendEmailServer && (
+          <button
+            type="button"
+            onClick={handleSendEmailServer}
+            disabled={!emailReady || sendingServerEmail}
+            className="px-4 py-2 text-sm rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 font-medium"
+          >
+            {sendingServerEmail ? 'Sending…' : 'Send email'}
+          </button>
+        )}
+        {emailReady && mailtoHref ? (
+          <a
+            href={mailtoHref}
+            onClick={() =>
+              flashStatus('Email app opened — attach the PDF you saved from Print / Save as PDF.')
+            }
+            className={
+              onSendEmailServer
+                ? 'px-4 py-2 text-sm rounded border border-emerald-600 bg-white text-emerald-700 hover:bg-emerald-50 font-medium'
+                : 'px-4 py-2 text-sm rounded bg-emerald-600 text-white hover:bg-emerald-700 font-medium'
+            }
+          >
+            Open email
+          </a>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="px-4 py-2 text-sm rounded bg-emerald-600 text-white opacity-40 font-medium cursor-not-allowed"
+          >
+            Open email
+          </button>
+        )}
+        {whatsappHref ? (
+          <a
+            href={whatsappHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() =>
+              flashStatus('WhatsApp opened — attach the PDF you saved from Print / Save as PDF.')
+            }
+            className="px-4 py-2 text-sm rounded bg-[#25D366] text-white hover:opacity-90 font-medium"
+          >
+            Open WhatsApp
+          </a>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="px-4 py-2 text-sm rounded bg-[#25D366] text-white opacity-40 font-medium cursor-not-allowed"
+          >
+            Open WhatsApp
+          </button>
+        )}
         <button
           type="button"
-          onClick={handleOpenEmail}
-          disabled={!hasReport || disabled || emails.length === 0 || loadingSettings}
-          className="px-4 py-2 text-sm rounded bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40 font-medium"
+          onClick={handleCopySummary}
+          disabled={!summaryMessage}
+          className="px-3 py-2 text-sm rounded border border-gray-300 bg-white text-gray-700 hover:bg-gray-50 disabled:opacity-40"
         >
-          Open email
-        </button>
-        <button
-          type="button"
-          onClick={handleOpenWhatsApp}
-          disabled={!hasReport || disabled || !whatsappNumber.trim()}
-          className="px-4 py-2 text-sm rounded bg-[#25D366] text-white hover:opacity-90 disabled:opacity-40 font-medium"
-        >
-          Open WhatsApp
+          Copy summary
         </button>
       </div>
       {sendStatus && <p className="mt-2 text-sm text-gray-700">{sendStatus}</p>}

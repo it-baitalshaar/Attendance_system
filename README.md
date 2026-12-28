@@ -79,6 +79,10 @@ If email send fails, verify both vars are set in `.env` (local) and in Vercel (p
 ### 5) Office employee reports
 
 - Admin tab: `Office Employees`
+- **Monthly report** (date range): search employee / code / department, department filter, quick ranges (This month, Last month, Last 7 days), sortable headers, sticky headers, and a filtered grand total; PDF / Excel download.
+- **Overall Summary** (present / complete / incomplete / no-punch days + hours — no salary): PDF, Excel, Print / Save as PDF, plus **Send Overall Summary (Email & WhatsApp)**:
+  - **Send email** → posts to `POST /api/office/send-overall-report` and emails the summary + PDF attachment to the saved `payroll_report_emails` recipients (Gmail).
+  - **Open email** → opens your mail app with the summary; **Open WhatsApp** → opens `wa.me` with a pre-filled summary.
 - Manual buttons per employee:
   - `Email report` → daily employee report (yesterday, UAE)
   - `Month-end` → full month employee report (day-by-day check-in/check-out + hours)
@@ -102,7 +106,9 @@ Shared by **Attendance Report** and **Salary & Project Cost Report**.
 - **Saved recipient emails** — add once, reused every month
 - **WhatsApp recipient** — default `+971527249586`; change and **Save number**
 - **Open email** — opens your email app with saved recipients, subject, and a short summary (you attach the PDF from **Print / Save as PDF**)
-- **Open WhatsApp** — opens `wa.me` with a pre-filled summary (you attach the PDF yourself)
+- **Open WhatsApp** — opens `wa.me` with a pre-filled summary in a new tab using a direct link (no popup blocker); the number is validated/normalized (`+971`, `05…`, `5…`, `00971…`)
+- **Copy summary** — copies the same summary text to the clipboard as a fallback for WhatsApp Web / mobile or email
+- The Office Employees → Overall Summary uses the same panel and adds **Send email** (server-side Gmail send with the Overall Summary PDF attached; API: `POST /api/office/send-overall-report`)
 
 **API:**
 
